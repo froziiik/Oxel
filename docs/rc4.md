@@ -7,3 +7,5 @@
 - The command palette also highlights matching repository names when creating issues and pull requests.
 
 - Type ~ in the command palette to search open tabs by title, repository or number.
+
+- Right-click a loaded pull request tab to copy its source branch name.

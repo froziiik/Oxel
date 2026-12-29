@@ -300,6 +300,10 @@ impl Workspace {
                         let _ = view.update(cx, |this, cx| does(this, id, window, cx));
                     })
                 };
+                let branch = view.upgrade().and_then(|v| {
+                    let this = v.read(cx);
+                    this.tabs.get(this.index_of(id)?)?.page.as_ref()?.pull_branch(cx)
+                });
                 let (link, page) = (url.clone(), url.clone());
                 let markdown = views::markdown_link(&markdown_title, &url);
                 let mut menu = menu
@@ -324,6 +328,24 @@ impl Workspace {
                                 });
                             },
                         ))
+                    })
+                    .when_some(branch, |menu, branch| {
+                        let view = view.clone();
+                        menu.item(menu_item("Copy branch name", Octicon::GitBranch).on_click(move |_, window, cx| {
+                            if let Some(this) = view.upgrade() {
+                                let this = this.read(cx);
+                                if this
+                                    .tabs
+                                    .iter()
+                                    .find(|t| t.id == id)
+                                    .and_then(|t| t.page.as_ref()?.pull_branch(cx))
+                                    .as_ref()
+                                    == Some(&branch)
+                                {
+                                    ui::copy_text(branch.clone(), window, cx);
+                                }
+                            }
+                        }))
                     })
                     .item(menu_item("Copy as Markdown", Octicon::Copy).on_click(move |_, window, cx| {
                         ui::copy_text(markdown.clone(), window, cx);

@@ -1333,6 +1333,11 @@ impl Page for ThreadPage {
         }
     }
 
+    fn pull_branch(&self) -> Option<&str> {
+        let name = &self.model.pull.as_ref()?.head.name;
+        (!name.is_empty()).then_some(name)
+    }
+
     fn thread_subject(&self, _: &App) -> Option<SharedString> {
         match self.model.title() {
             "" => None,
