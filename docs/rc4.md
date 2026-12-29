@@ -11,3 +11,5 @@
 - Right-click a loaded pull request tab to copy its source branch name.
 
 - Double-click or right-click to pin a tab for this session. Bulk closes skip pins. Disable the gesture with tabs.double_click_pin in General.
+
+- In Files changed, the down arrow beside the viewed count skips reviewed and filtered files.

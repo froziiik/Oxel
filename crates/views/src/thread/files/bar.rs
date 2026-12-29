@@ -85,6 +85,12 @@ impl ThreadPage {
                     .text_color(color(p.fg_muted))
                     .child(format!("{viewed} of {total} viewed")),
             )
+            .when(viewed < total, |d| {
+                d.child(
+                    icon_button("next-unviewed", Octicon::ArrowDown, "Next unviewed file", p)
+                        .on_click(cx.listener(|this, _, _, cx| this.next_unviewed(cx))),
+                )
+            })
             .child(self.look_menu(cx))
             .child(
                 hstack(6.).children((drafts > 0).then(|| counter(drafts, p))).child(

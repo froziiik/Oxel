@@ -719,6 +719,20 @@ impl ThreadPage {
         }
     }
 
+    fn next_unviewed(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = &self.files else { return };
+        let top = state.list.logical_scroll_top().item_ix;
+        let order = state.order.as_deref().unwrap_or_default();
+        let start = if top == 0 { 0 } else { state.file_at(top).map_or(0, |at| order.partition_point(|&f| f <= at)) };
+        if let Some(&file) = order[start..]
+            .iter()
+            .chain(&order[..start])
+            .find(|&&i| !self.model.viewed.contains(&state.files[i].info.filename))
+        {
+            self.go_to_file(file, cx);
+        }
+    }
+
     pub(super) fn step_file(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(state) = &self.files else { return };
         let top = state.list.logical_scroll_top();
