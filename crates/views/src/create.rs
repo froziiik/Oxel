@@ -408,12 +408,12 @@ impl NewIssuePage {
         })
         .detach();
 
-        cx.subscribe(&hub_ent, |this, _, change: &Change, cx| match change {
+        cx.subscribe_in(&hub_ent, window, |this, _, change: &Change, window, cx| match change {
             Change::Page(acc, key) if *acc == this.account && this.keys.contains(key) => {
                 this.reload(cx);
             }
             Change::Outbox(acc) if *acc == this.account => {
-                this.check_outbox(cx);
+                this.check_outbox(window, cx);
             }
             Change::Image(_) => cx.notify(),
             _ => {}
@@ -627,7 +627,7 @@ impl NewIssuePage {
         }
     }
 
-    fn check_outbox(&mut self, cx: &mut Context<Self>) {
+    fn check_outbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.pending_id else { return };
         let hub_ent = hub(cx).clone();
         let store = hub_ent.read(cx).store.clone();
@@ -637,6 +637,10 @@ impl NewIssuePage {
             self.clear_draft(cx);
             if self.create_more {
                 self.last_created = Some(created.number);
+                self.fields.clear();
+                self.controls.clear();
+                self.title.update(cx, |i, cx| i.set_value("", window, cx));
+                self.body.update(cx, |ed, cx| ed.set_value("", window, cx));
                 self.assignees.clear();
                 self.labels.clear();
                 self.projects.clear();
@@ -1010,12 +1014,6 @@ impl Page for NewIssuePage {
 impl Render for NewIssuePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.palette();
-        // Reset inputs if `create_more` just finished creating an issue.
-        if self.last_created.is_some() && self.pending_id.is_none() && !self.title.read(cx).value().is_empty() {
-            self.title.update(cx, |i, cx| i.set_value("", window, cx));
-            self.body.update(cx, |ed, cx| ed.set_value("", window, cx));
-        }
-
         let templates = &self.templates;
         if !self.template_chosen && !templates.is_empty() {
             return div()
@@ -2178,6 +2176,38 @@ mod tests {
             let form = page.templates.iter().find(|tpl| tpl.name == "Crash report").unwrap();
             assert!(form.body.as_deref().is_some_and(|body| body.contains("### What happened?")));
             assert!(!page.template_chosen);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn create_more_clears_form_answers_once_and_keeps_the_next_title(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = crate::code::testing::demo(dir.path(), cx);
+        let opened =
+            crate::code::testing::Opened::new(cx, |window, cx| NewIssuePage::new(1, "acme/rocket".into(), window, cx));
+        opened.update(cx, |page, window, cx| {
+            let tpl = IssueTemplate::from_yaml(
+                "a.yml",
+                "name: Bug\nbody:\n - type: input\n   attributes: {label: Version}\n   validations: {required: true}",
+            )
+            .unwrap();
+            page.choose_template(Some(&tpl), window, cx);
+            page.title.update(cx, |i, cx| i.set_value("First", window, cx));
+            page.submit(cx);
+            assert!(page.pending_id.is_none());
+            page.create_more = true;
+            page.pending_id = Some(42);
+            hub(cx)
+                .read(cx)
+                .store
+                .set_setting("created:42", &Created { repo: "acme/rocket".into(), number: 7, is_pr: false })
+                .unwrap();
+            page.check_outbox(window, cx);
+            assert!(page.fields.is_empty() && page.controls.is_empty());
+            assert!(page.title.read(cx).value().is_empty());
+            page.title.update(cx, |i, cx| i.set_value("Second", window, cx));
+            let _ = page.render(window, cx);
+            assert_eq!(page.title.read(cx).value().as_ref(), "Second");
         });
     }
 
