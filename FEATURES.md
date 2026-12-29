@@ -105,3 +105,5 @@ If GitHub adds an API for one of these, it can move up. Oxel itself won't get a 
 - Double-click or right-click to pin a tab for this session. Bulk closes skip pins. Disable the gesture with tabs.double_click_pin in General.
 
 - In Files changed, the down arrow beside the viewed count skips reviewed and filtered files.
+
+- Files changed can hide common lockfiles, minified assets, source maps and generated code by filename. Repository Linguist overrides are unavailable.

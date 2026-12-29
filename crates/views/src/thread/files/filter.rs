@@ -18,6 +18,7 @@ pub(super) struct Filter {
     pub mine: bool,
     pub hide_viewed: bool,
     pub hide_removed: bool,
+    pub hide_generated: bool,
     pub hide_renamed: bool,
 }
 
@@ -31,11 +32,34 @@ pub(super) fn renamed_hidden_label(count: usize) -> String {
     if count == 1 { "1 renamed file hidden".into() } else { format!("{count} renamed files hidden") }
 }
 
+// PullRequestChangedFile does not carry Linguist's generated flag.
+fn generated(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        name,
+        "Cargo.lock"
+            | "package-lock.json"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "composer.lock"
+            | "Gemfile.lock"
+            | "go.sum"
+            | "poetry.lock"
+            | "uv.lock"
+            | "bun.lock"
+    ) || [".min.js", ".min.css", ".js.map", ".css.map", ".pb.go", ".pb.cc", ".pb.h", "_pb2.py"]
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+        || name.contains(".generated.")
+        || name.contains(".gen.")
+}
+
 impl Filter {
     pub fn passes_without_renamed(&self, file: &File, viewed: bool) -> bool {
         let path = &file.info.filename;
         (self.name.is_empty() || path.to_lowercase().contains(&self.name))
             && !(self.hide_viewed && viewed)
+            && !(self.hide_generated && generated(path))
             && !(self.hide_removed && file.info.status == "removed")
             && !(self.mine && !file.mine)
             && (self.without.is_empty() || !self.without.contains(kind(path)))
@@ -106,6 +130,9 @@ impl ThreadPage {
             if state.filter.hide_viewed && viewed {
                 state.filter.hide_viewed = false;
                 changed = true;
+            }
+            if state.filter.hide_generated && generated(&file.info.filename) {
+                state.filter.hide_generated = false;
             }
             if state.filter.hide_removed && file.info.status == "removed" {
                 state.filter.hide_removed = false;
@@ -180,6 +207,12 @@ impl ThreadPage {
             }
             menu = menu
                 .item(item("Hide viewed files".into(), filter.hide_viewed, None, Rc::new(|f| f.hide_viewed ^= true)))
+                .item(item(
+                    "Hide generated files (by name)".into(),
+                    filter.hide_generated,
+                    None,
+                    Rc::new(|f| f.hide_generated ^= true),
+                ))
                 .item(item("Hide deleted files".into(), filter.hide_removed, None, Rc::new(|f| f.hide_removed ^= true)))
                 .item(item(
                     "Hide renamed files".into(),
@@ -218,6 +251,15 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn generated_names_ignore_parent_directories() {
+        for name in ["web/yarn.lock", "web/main.min.js", "schema.gen.ts", "out/api.pb.go"] {
+            assert!(generated(name));
+        }
+        for name in ["src.gen.ts/main.rs", "src/generator.rs", "locks/notes.lock"] {
+            assert!(!generated(name));
+        }
+    }
     #[test]
     fn types_come_from_the_name() {
         for (path, expected) in [
