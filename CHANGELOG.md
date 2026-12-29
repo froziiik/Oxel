@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-rc.4
+
+The fourth preview adds an activity breakdown to profiles and native controls for YAML issue forms. Filter contributions by organization, follow repository links, or hide the overview in Contribution settings. Required answers are checked before sending and saved with drafts.
+
+- **Tabs** — Type `~` in the command palette to switch tabs. Double-click to protect a tab from bulk closes for the session. Turn off the gesture with `tabs.double_click_pin = false`. The context menu can restore specific closed tabs, copy all links as Markdown and copy a pull request’s source branch.
+- **Reviews and Actions** — Jump to the next unviewed file, hide likely generated files by name and copy failed steps from the selected workflow attempt.
+- **Everyday use** — Clear filters in one click, see reading estimates on longer READMEs, see how old an offline page is and spot highlighted matches in repository selection.
+- **Fixes** — Workflow runs appear in whole-page scrolling mode. List headers align with rows, contributors include co-authors and failed profile README images retry.
+
+Compare your download with SHA256SUMS. Report problems with your system, Oxel version and reproduction steps, omitting private details.
+
 ## 0.1.0-rc.3
 
 The third release candidate focuses on making Oxel feel more like **github.com** day to day, alongside targeted fixes and privacy controls.

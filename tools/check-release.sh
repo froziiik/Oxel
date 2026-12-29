@@ -20,6 +20,8 @@ files = ['SHA256SUMS', f'Oxel-{version}.dmg', f'Oxel-{version}-windows-x64.exe',
          f'oxel_{version}_amd64.deb', f'Oxel-{version}-x86_64.AppImage']
 expected = [f'{base}/tag/v{version}'] * 2 + [f'{base}/download/v{version}/{f}' for f in files]
 links = re.findall(r'href="([^"]+/releases/(?:tag|download)/[^"]+)"', site)
+if f'**[{version}]({base}/tag/v{version})**' not in Path('README.md').read_text():
+    sys.exit(f'Update the release announcement in README.md for v{version}')
 if sorted(links) != sorted(expected) or f'>v{version} ' not in site or f' {version} requires Git' not in site:
     sys.exit(f'Update site/index.html for v{version} including badge, text, notes, checksums and packages')
 PY
