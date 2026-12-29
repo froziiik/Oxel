@@ -15,3 +15,5 @@
 - In Files changed, the down arrow beside the viewed count skips reviewed and filtered files.
 
 - Files changed can hide common lockfiles, minified assets, source maps and generated code by filename. Repository Linguist overrides are unavailable.
+
+- On a failed workflow attempt, copy up to 30 failed steps or jobs with a link, without raw logs.

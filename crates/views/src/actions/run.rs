@@ -74,6 +74,7 @@ pub struct RunPage {
     /// How many attempts there are.
     attempts: u64,
     jobs: Vec<Job>,
+    failed_summary: String,
     /// How the jobs depend on each other, once the workflow file is here.
     graph: Option<Graph>,
     remarks: Vec<(String, Annotation)>,
@@ -98,6 +99,28 @@ pub struct RunPage {
 }
 
 /// All pages of a run's jobs, as far as they are here.
+fn failed_steps(jobs: &[Job]) -> Vec<String> {
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).take(180).collect::<String>();
+    let mut lines = Vec::new();
+    for job in jobs.iter().filter(|j| matches!(j.conclusion.as_deref(), Some("failure" | "timed_out"))) {
+        let before = lines.len();
+        for step in job.steps.iter().filter(|s| matches!(s.conclusion.as_deref(), Some("failure" | "timed_out"))) {
+            lines.push(format!("- {} / #{} {}", clean(&job.name), step.number, clean(&step.name)));
+            if lines.len() == 30 {
+                break;
+            }
+        }
+        if lines.len() == before {
+            lines.push(format!("- {} (no failed step reported)", clean(&job.name)));
+        }
+        if lines.len() == 30 {
+            lines.push("… (summary limited to 30 entries)".into());
+            break;
+        }
+    }
+    lines
+}
+
 fn saved_jobs(store: &Store, account: u64, key: &str) -> Vec<Job> {
     let mut jobs = vec![];
     for n in 1.. {
@@ -215,6 +238,7 @@ impl RunPage {
             previous_run: None,
             attempts: 1,
             jobs: vec![],
+            failed_summary: String::new(),
             graph: None,
             remarks: vec![],
             artifacts: vec![],
@@ -404,6 +428,7 @@ impl RunPage {
         }
         let jobs = saved_jobs(&store, account, &wants::jobs(&repo, self.id, self.attempt).key());
         if !jobs.is_empty() {
+            self.failed_summary = failed_steps(&jobs).join("\n");
             self.jobs = jobs;
         }
         self.find_job(&store, cx);
@@ -513,6 +538,7 @@ impl RunPage {
         match store.page_as::<Job>(self.account, &want.key()).ok().flatten() {
             Some(job) if job.run_id == self.id && self.attempt != Some(job.run_attempt) => {
                 self.attempt = Some(job.run_attempt);
+                self.failed_summary.clear();
                 self.jobs.clear();
                 self.ask(4, cx);
             }
@@ -568,6 +594,7 @@ impl RunPage {
     fn set_attempt(&mut self, attempt: Option<u64>, cx: &mut Context<Self>) {
         self.attempt = attempt;
         (self.job, self.job_name) = (None, None);
+        self.failed_summary.clear();
         self.jobs.clear();
         self.reload(cx);
         self.ask(4, cx);
@@ -919,6 +946,30 @@ impl RunPage {
                             .child(format!("#{}", run.run_number)),
                     )
                     .child(div().flex_1())
+                    .when(!self.failed_summary.is_empty(), |d| {
+                        d.child(
+                            Button::new("copy-failures")
+                                .small()
+                                .icon(Octicon::Copy)
+                                .accessibility_label("Copy failed steps")
+                                .tooltip("Copy failed steps")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.failed_summary.is_empty() {
+                                        return;
+                                    }
+                                    let attempt = this.attempt.unwrap_or(this.attempts);
+                                    ui::copy_text_with_notice(
+                                        format!(
+                                            "https://github.com/{}/actions/runs/{}/attempts/{attempt}\n{}",
+                                            this.repo, this.id, this.failed_summary
+                                        ),
+                                        "Failed steps copied",
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                    })
                     .children(attempt_menu)
                     .children(alert)
                     .children(rerun)
@@ -1539,6 +1590,24 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn summary_skips_successful_steps_and_removes_newlines() {
+        let job = Job {
+            name: "CI".into(),
+            conclusion: Some("failure".into()),
+            steps: vec![
+                Default::default(),
+                github::actions::Step {
+                    number: 2,
+                    name: "Test\n".into(),
+                    conclusion: Some("failure".into()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(failed_steps(&[job]), ["- CI / #2 Test"]);
+    }
     #[test]
     fn finds_the_run_holding_a_group() {
         let member = |run_id, run_number, status: &str, position| github::actions::ConcurrencyMember {
