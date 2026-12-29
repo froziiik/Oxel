@@ -133,6 +133,7 @@ impl ThreadPage {
             }
             if state.filter.hide_generated && generated(&file.info.filename) {
                 state.filter.hide_generated = false;
+                changed = true;
             }
             if state.filter.hide_removed && file.info.status == "removed" {
                 state.filter.hide_removed = false;

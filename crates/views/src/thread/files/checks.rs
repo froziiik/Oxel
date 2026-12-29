@@ -200,6 +200,20 @@ fn unviewed_navigation_skips_filtered_files_and_wraps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn revealing_a_thread_on_a_generated_file_rebuilds_the_visible_rows(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let window = open_page(dir.path(), cx);
+    window
+        .update(cx, |page, _, cx| {
+            page.change_filter(|f| f.hide_generated = true, cx);
+            assert!(!page.files.as_ref().unwrap().rows.contains(&FileRow::Head(1)));
+            page.reveal_file_for_thread(1, cx);
+            assert!(page.files.as_ref().unwrap().rows.contains(&FileRow::Head(1)));
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn filter_by_name_leaves_one_file_or_nothing(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let window = open_page(dir.path(), cx);
