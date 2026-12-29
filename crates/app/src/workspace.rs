@@ -607,6 +607,7 @@ pub struct Workspace {
     fullscreen: bool,
     /// Changes that wait for the user, because they were made offline.
     held: usize,
+    offline_page_time: Option<u64>,
 }
 
 pub fn open(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Workspace>)>> {
@@ -752,9 +753,21 @@ impl Workspace {
                 }
             }
             Change::Accounts => this.accounts_changed(window, cx),
-            Change::Status(_) | Change::Image(_) | Change::Inbox(_) | Change::Transfers => cx.notify(),
+            Change::Status(_) => {
+                this.refresh_offline_time(cx);
+                cx.notify();
+            }
+            Change::Image(_) | Change::Inbox(_) | Change::Transfers => cx.notify(),
             // The numbers next to "Issues" and the like, and the viewer's own status in the header.
             Change::Page(account, key) => {
+                if let Some(tab) = this.tabs.get(this.active)
+                    && tab.place.account == *account
+                    && hub(cx).read(cx).engine.status(*account).health == sync::Health::Offline
+                    && tab.place.route.main_answer().is_some_and(|w| w.key() == *key)
+                {
+                    this.refresh_offline_time(cx);
+                    cx.notify();
+                }
                 if this.pending_nav.as_ref().is_some_and(|p| p.place.account == *account && p.main_key == *key) {
                     this.commit_pending_nav(window, cx);
                 } else if this.shows(*account, key, cx) {
@@ -843,6 +856,7 @@ impl Workspace {
             crash_notice: false,
             fullscreen,
             held: held(cx),
+            offline_page_time: None,
         };
         if forced_local.is_none() {
             this.accounts_changed(window, cx);
@@ -1613,6 +1627,20 @@ impl Workspace {
         self.activate(index, window, cx);
     }
 
+    fn refresh_offline_time(&mut self, cx: &App) {
+        let hub = hub(cx).read(cx);
+        self.offline_page_time = self.tabs.get(self.active).and_then(|tab| {
+            let place = &tab.place;
+            let status = hub.engine.status(place.account);
+            if status.health != sync::Health::Offline {
+                return None;
+            }
+            if place.route == Route::Inbox {
+                return status.synced_at;
+            }
+            hub.store.page_time(place.account, &place.route.main_answer()?.key()).ok().flatten()
+        });
+    }
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let index = index.min(self.tabs.len() - 1);
         if index != self.active {
@@ -1620,6 +1648,7 @@ impl Workspace {
             self.palette = None;
         }
         self.active = index;
+        self.refresh_offline_time(cx);
         self.build_tab(self.active, window, cx);
         let mark = self.tabs[self.active].mark.take();
         if let Some(page) = &self.tabs[self.active].page {

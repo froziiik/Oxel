@@ -113,3 +113,5 @@ If GitHub adds an API for one of these, it can move up. Oxel itself won't get a 
 - Clear all filters resets the inbox, issue and pull request lists, or the current workflow query.
 
 - Repository READMEs show estimates of three minutes or more at 220 prose words per minute, excluding code blocks.
+
+- The offline header shows when the active page or inbox last refreshed, when known.
