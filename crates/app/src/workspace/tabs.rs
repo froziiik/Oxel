@@ -547,6 +547,9 @@ impl Workspace {
         }
     }
     pub(super) fn close_others(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.index_of(id).is_none() {
+            return;
+        }
         for index in
             (1..self.tabs.len()).rev().filter(|&i| self.tabs[i].id != id && !self.tabs[i].pinned).collect::<Vec<_>>()
         {

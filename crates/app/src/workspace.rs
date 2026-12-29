@@ -3136,6 +3136,19 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn close_others_ignores_a_menu_from_a_closed_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let window = with_tabs(cx, dir.path(), &[Route::pull("acme/rocket", 1), Route::pull("acme/rocket", 2)]);
+        window
+            .update(cx, |this, window, cx| {
+                let id = this.tabs[2].id;
+                this.close_now(2, window, cx);
+                this.close_others(id, window, cx);
+                assert_eq!(this.tabs.len(), 2);
+            })
+            .unwrap();
+    }
+    #[gpui_kit::test]
     fn closing_to_the_right_skips_pins(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let window = with_tabs(cx, dir.path(), &[Route::pull("acme/rocket", 1), Route::pull("acme/rocket", 2)]);
