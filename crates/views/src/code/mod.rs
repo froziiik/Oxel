@@ -413,6 +413,7 @@ pub struct CodePage {
     /// Commits up to `rev`. Only known at the top of the repository.
     commit_count: Option<u64>,
     readme_blocks: Vec<Block>,
+    read_minutes: usize,
     /// README, license and the like of this folder, and which one shows.
     documents: Vec<documents::Document>,
     document: usize,
@@ -563,6 +564,7 @@ impl CodePage {
             more_people: false,
             commit_count: None,
             readme_blocks: vec![],
+            read_minutes: 0,
             documents: vec![],
             document: 0,
             license: None,

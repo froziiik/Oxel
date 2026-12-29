@@ -66,6 +66,19 @@ fn words(text: &[Inline]) -> String {
     text.iter().map(|item| if let Inline::Text(span) = item { span.text.as_str() } else { "" }).collect()
 }
 
+fn prose_words(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|b| match b {
+            Block::Heading { text, .. } | Block::Para { text, .. } => words(text).split_whitespace().count(),
+            Block::List { items, .. } => items.iter().map(|i| prose_words(&i.blocks)).sum(),
+            Block::Quote(blocks) | Block::Alert { blocks, .. } | Block::Details { blocks, .. } => prose_words(blocks),
+            Block::Table { rows } => rows.iter().flatten().map(|c| prose_words(&c.blocks)).sum(),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// The headings of a document: which block, how deep, and what it says.
 pub(crate) fn outline(blocks: &[Block]) -> Vec<(usize, u8, String)> {
     let headings = blocks.iter().enumerate().filter_map(|(i, block)| match block {
@@ -78,11 +91,13 @@ pub(crate) fn outline(blocks: &[Block]) -> Vec<(usize, u8, String)> {
 impl CodePage {
     /// Finds the documents of this folder, and shows the chosen one.
     pub(super) fn reload_documents(&mut self, rev: &str, cx: &App) {
+        self.read_minutes = 0;
         self.documents = documents(&self.finder_files, &self.path);
         self.document = self.document.min(self.documents.len().saturating_sub(1));
         let chosen = self.documents.get(self.document).cloned();
         self.reload_license(chosen.as_ref().is_some_and(|doc| doc.label == "License"), cx);
         let readme = chosen.as_ref().is_none_or(|doc| doc.label == "README") && self.path.is_empty();
+        let estimate = chosen.as_ref().is_none_or(|doc| doc.label == "README");
         let path = chosen.map(|doc| doc.path).unwrap_or_default();
         if path.is_empty() && !readme {
             self.readme_blocks.clear();
@@ -108,6 +123,9 @@ impl CodePage {
             Some(saved) => render::html::parse(&plain(&saved.body)),
             None => vec![],
         };
+        if estimate {
+            self.read_minutes = prose_words(&self.readme_blocks).div_ceil(220);
+        }
     }
 
     fn show_document(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -185,6 +203,14 @@ impl CodePage {
             .border_color(color(p.border_default))
             .rounded_t(px(6.))
             .child(hstack(4.).h_full().flex_1().min_w_0().overflow_hidden().children(tabs))
+            .when(self.read_minutes >= 3, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(color(p.fg_muted))
+                        .child(format!("{} min read", self.read_minutes)),
+                )
+            })
             .children(contents);
         match self.license_box(cx) {
             Some(summary) => vstack(0.).w_full().child(bar).child(summary).into_any_element(),
@@ -204,6 +230,13 @@ mod tests {
         documents(&files, dir).into_iter().map(|doc| (doc.label, doc.path)).collect()
     }
 
+    #[test]
+    fn reading_time_counts_nested_prose_but_skips_code() {
+        assert_eq!(
+            prose_words(&render::html::parse("<p>One <b>two</b></p><ul><li>three</li></ul><pre>skip me</pre>")),
+            3
+        );
+    }
     #[test]
     fn documents_are_found_where_github_looks_for_them() {
         let files = [
