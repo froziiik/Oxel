@@ -109,3 +109,5 @@ If GitHub adds an API for one of these, it can move up. Oxel itself won't get a 
 - Files changed can hide common lockfiles, minified assets, source maps and generated code by filename. Repository Linguist overrides are unavailable.
 
 - On a failed workflow attempt, copy up to 30 failed steps or jobs with a link, without raw logs.
+
+- Clear all filters resets the inbox, issue and pull request lists, or the current workflow query.

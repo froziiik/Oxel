@@ -1283,6 +1283,22 @@ impl Render for InboxView {
                             .cleanable(true),
                     ),
                 )
+                .when(
+                    this.repo.is_some() || this.filter != Filter::All || !this.search.read(cx).value().is_empty(),
+                    |d| {
+                        d.child(
+                            Button::new("clear-all-filters")
+                                .ghost()
+                                .icon(Octicon::FilterRemove)
+                                .accessibility_label("Clear all filters")
+                                .tooltip("Clear all filters")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                                    this.set_filter(Filter::All, None, cx);
+                                })),
+                        )
+                    },
+                )
                 .children(this.keep_search(cx))
                 .child(
                     Button::new("group")

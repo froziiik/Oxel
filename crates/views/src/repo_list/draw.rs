@@ -242,7 +242,7 @@ impl RepoList {
         let marks: Vec<_> = terms::colored(&text).into_iter().map(|at| (at, blue)).collect();
         let input = self.input.clone();
         let clear = (self.query != OPEN).then(|| {
-            icon_button("clear-search", Octicon::XCircleFill, "Clear the search", p).size(px(24.)).on_click(
+            icon_button("clear-search", Octicon::FilterRemove, "Clear all filters", p).size(px(24.)).on_click(
                 cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
                     this.show(OPEN.into(), window, cx);

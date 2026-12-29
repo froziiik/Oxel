@@ -706,6 +706,20 @@ impl ActionsPage {
             .border_color(color(p.border_default))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(count))
             .child(div().flex_1())
+            .when(!self.query.is_empty(), |d| {
+                d.child(
+                    Button::new("clear-all-filters")
+                        .ghost()
+                        .icon(Octicon::FilterRemove)
+                        .accessibility_label("Clear all filters")
+                        .tooltip("Clear all filters")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.go(this.workflow.clone(), String::new(), window, cx)
+                            }),
+                        ),
+                )
+            })
             .when(self.can_write() && !self.shown.is_empty(), |d| match &self.marked {
                 None => {
                     d.child(Button::new("mark-runs").ghost().label("Select").on_click(cx.listener(|this, _, _, cx| {
