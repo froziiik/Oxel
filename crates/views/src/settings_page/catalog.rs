@@ -120,6 +120,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::General,
+        heading: "Tabs",
+        title: "Double-click to pin tabs",
+        help: "Double-click a tab to pin or unpin it for this session.",
+        key: &["tabs", "double_click_pin"],
+        file_key: "tabs.double_click_pin",
+        default_text: "On",
+        is_changed: |s| s.tabs.double_click_pin != Settings::default().tabs.double_click_pin,
+    },
+    SettingMeta {
+        section: AppSettings::General,
         heading: "Loading",
         title: "While a new page loads",
         help: "Show its outline or stay on the page before for up to a second.",

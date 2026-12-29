@@ -143,6 +143,16 @@ impl General {
             cx,
         )
     }
+    fn double_click_pin_row(&self, double_click_pin: bool, cx: &App) -> Div {
+        toggle_row(
+            "Double-click to pin tabs",
+            "Double-click a tab to pin or unpin it for this session.",
+            &["tabs", "double_click_pin"],
+            double_click_pin,
+            false,
+            cx,
+        )
+    }
 
     fn loading_row(&self, loading: settings::Loading, cx: &App) -> Div {
         use settings::Loading;
@@ -262,6 +272,7 @@ impl General {
             "tabs.thread_title" => self.thread_title_row(s.tabs.thread_title, cx),
             "tabs.first_opens" => self.first_opens_row(s.tabs.first_opens, cx),
             "tabs.swipe" => self.swipe_row(s.tabs.swipe, cx),
+            "tabs.double_click_pin" => self.double_click_pin_row(s.tabs.double_click_pin, cx),
             "view.loading" => self.loading_row(s.view.loading, cx),
             "view.load_on_point" => self.load_on_point_row(s.view.load_on_point, cx),
             "view.header" => self.header_scroll_row(s.view.header, cx),
@@ -381,6 +392,7 @@ impl Render for General {
         let thread_title = self.thread_title_row(s.tabs.thread_title, cx);
         let first_opens = self.first_opens_row(s.tabs.first_opens, cx);
         let swipe = self.swipe_row(s.tabs.swipe, cx);
+        let double_click_pin = self.double_click_pin_row(s.tabs.double_click_pin, cx);
         let actions = hstack(8.)
             .child(
                 Button::new("export-settings")
@@ -405,7 +417,13 @@ impl Render for General {
             .child(self.header_scroll_row(s.view.header, cx))
             .child(self.lists_scroll_row(s.view.lists, cx));
         let groups = [
-            group("Tabs", cx).children(tabs).child(restore).child(thread_title).child(first_opens).child(swipe),
+            group("Tabs", cx)
+                .children(tabs)
+                .child(restore)
+                .child(thread_title)
+                .child(first_opens)
+                .child(swipe)
+                .child(double_click_pin),
             loading,
             scrolling,
             group("History", cx).child(self.history_row(s.history.record, cx)),

@@ -442,6 +442,7 @@ pub fn come_back(cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'stati
 }
 
 struct Tab {
+    pinned: bool,
     /// Stays the same while tabs move around.
     id: u64,
     place: Place,
@@ -475,6 +476,7 @@ impl Tab {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         Self {
             id,
+            pinned: false,
             place,
             page: None,
             mark: None,
@@ -2111,7 +2113,7 @@ impl Workspace {
     }
 
     fn save(&self, cx: &App) {
-        // Only the permanent first tab is pinned. It is recreated from tabs.first.
+        // Session pins do not change the permanent first tab. It is recreated from tabs.first.
         let restore = hub(cx).read(cx).settings.tabs.restore;
         let places = if restore == settings::Restore::All {
             self.tabs.iter().skip(1).map(|t| t.place.clone()).collect()
@@ -3103,6 +3105,20 @@ mod tests {
                 assert_eq!(this.tabs[0].id, first);
                 assert_eq!(this.tabs[1].id, target);
                 assert_eq!(this.tabs[2].place.route, routes[3]);
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn closing_to_the_right_skips_pins(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let window = with_tabs(cx, dir.path(), &[Route::pull("acme/rocket", 1), Route::pull("acme/rocket", 2)]);
+        window
+            .update(cx, |this, window, cx| {
+                this.tabs[2].pinned = true;
+                this.close_right(this.tabs[0].id, window, cx);
+                assert_eq!(this.tabs.len(), 2);
+                assert!(this.tabs[1].pinned);
             })
             .unwrap();
     }

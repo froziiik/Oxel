@@ -9,3 +9,5 @@
 - Type ~ in the command palette to search open tabs by title, repository or number.
 
 - Right-click a loaded pull request tab to copy its source branch name.
+
+- Double-click or right-click to pin a tab for this session. Bulk closes skip pins. Disable the gesture with tabs.double_click_pin in General.

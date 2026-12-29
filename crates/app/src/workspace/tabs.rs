@@ -163,6 +163,7 @@ impl Workspace {
         let p = cx.palette();
         let tab = &self.tabs[index];
         let (id, active, pinned) = (tab.id, index == self.active, index == 0);
+        let kept = tab.pinned;
         let bare = crowded && !active && !pinned;
         let (least, shrink) = match (pinned || bare, crowded) {
             (true, _) => (if bare { 36. } else { 32. }, 0.),
@@ -259,9 +260,13 @@ impl Workspace {
             .when(!active, |d| d.hover(|s| s.bg(color(p.control_transparent_bg_hover)).text_color(color(p.fg_default))))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if let Some(index) = this.index_of(id) {
+                        if index > 0 && e.click_count == 2 && hub(cx).read(cx).settings.tabs.double_click_pin {
+                            this.toggle_pin(id, window, cx);
+                            return;
+                        }
                         if index == 0 && this.active == 0 && this.tabs[0].place != this.first {
                             this.open(this.first.clone(), super::How::Here, window, cx);
                         } else {
@@ -272,13 +277,14 @@ impl Workspace {
             )
             .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .child(face.unwrap_or_else(|| octicon(icon, tint).into_any_element()))
+            .when(kept, |d| d.child(octicon(Octicon::Pin, p.fg_accent)))
+            .when(!kept, |d| d.child(face.unwrap_or_else(|| octicon(icon, tint).into_any_element())))
             .when(pinned && count > 0, |d| {
                 let count = if count > 99 { "99+".to_string() } else { count.to_string() };
                 d.child(div().flex_none().font_weight(FontWeight::MEDIUM).child(count))
             })
             .when(!pinned && !bare, |d| {
-                d.child(div().flex_1().min_w_0().truncate().pr(px(18.)).child(title)).child(close)
+                d.child(div().flex_1().min_w_0().truncate().pr(px(18.)).child(title)).when(!kept, |d| d.child(close))
             })
             .when(!pinned, |d| {
                 d.on_drag(Dragged(id), |dragged, _, _, cx| cx.new(|_| *dragged)).on_drag_move(cx.listener(
@@ -311,6 +317,9 @@ impl Workspace {
                         entry("New tab", Octicon::Plus, |this, _, window, cx| this.new_tab(window, cx))
                             .action(Box::new(NewTab)),
                     )
+                    .when(!pinned, |m| {
+                        m.item(entry(if kept { "Unpin tab" } else { "Pin tab" }, Octicon::Pin, Self::toggle_pin))
+                    })
                     .when(twice, |menu| menu.item(entry("Duplicate tab", Octicon::Copy, Self::duplicate)))
                     .separator()
                     .item(menu_item("Copy link", Octicon::Link).action(Box::new(CopyLink)).on_click(
@@ -531,8 +540,16 @@ impl Workspace {
         ui::copy_text_with_notice(expected_ref.to_string(), "Reference copied", window, cx);
     }
 
+    fn toggle_pin(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.index_of(id).filter(|&i| i > 0) {
+            self.tabs[i].pinned ^= true;
+            cx.notify();
+        }
+    }
     pub(super) fn close_others(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        for index in (1..self.tabs.len()).rev().filter(|&i| self.tabs[i].id != id).collect::<Vec<_>>() {
+        for index in
+            (1..self.tabs.len()).rev().filter(|&i| self.tabs[i].id != id && !self.tabs[i].pinned).collect::<Vec<_>>()
+        {
             self.close(index, window, cx);
         }
         self.show(self.index_of(id).unwrap_or(0), window, cx);
@@ -541,14 +558,18 @@ impl Workspace {
     pub(super) fn close_left(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.index_of(id) else { return };
         for i in (1..index).rev() {
-            self.close(i, window, cx);
+            if !self.tabs[i].pinned {
+                self.close(i, window, cx);
+            }
         }
     }
 
     pub(super) fn close_right(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.index_of(id) else { return };
-        while self.tabs.len() > index + 1 {
-            self.close(self.tabs.len() - 1, window, cx);
+        for i in (index + 1..self.tabs.len()).rev() {
+            if !self.tabs[i].pinned {
+                self.close(i, window, cx);
+            }
         }
     }
 
