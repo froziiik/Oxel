@@ -8,7 +8,7 @@ use std::{
 
 use github::{
     code::ContentEntry,
-    editing::{Branch, BranchComparison, IssueTemplate, OrgIssueType, RepoTemplates, RepoTemplatesAnswer},
+    editing::{Branch, BranchComparison, FormField, IssueTemplate, OrgIssueType, RepoTemplates, RepoTemplatesAnswer},
     models::{Label, Milestone, Team, User},
     projects::{ProjectCard, ProjectsAnswer},
 };
@@ -20,8 +20,8 @@ use sync::{
     projects::{self, InTo},
 };
 use ui::{
-    ActiveLook, Button, ButtonVariants, Disableable, DropdownMenu, Input, InputEvent, InputState, Octicon,
-    PopupMenuItem, Spinner, Switch, color, octicon, time,
+    ActiveLook, Button, ButtonVariants, Checkbox, Disableable, DropdownMenu, Input, InputEvent, InputState, Octicon,
+    PopupMenuItem, Spinner, Switch, Textarea, TextareaState, color, octicon, time,
 };
 
 use crate::{
@@ -160,6 +160,8 @@ fn project_rows(
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct IssueDraft {
+    #[serde(default)]
+    fields: Vec<FormField>,
     title: String,
     body: String,
     labels: Vec<String>,
@@ -172,7 +174,8 @@ struct IssueDraft {
 
 impl IssueDraft {
     fn is_empty(&self) -> bool {
-        self.title.is_empty()
+        self.fields.is_empty()
+            && self.title.is_empty()
             && self.body.is_empty()
             && self.labels.is_empty()
             && self.assignees.is_empty()
@@ -212,6 +215,8 @@ pub struct NewIssuePage {
     repo: String,
     keys: HashSet<String>,
     templates: Vec<IssueTemplate>,
+    fields: Vec<FormField>,
+    controls: HashMap<usize, FormControl>,
     /// True once the user chose a template (or Blank issue), or when a draft existed.
     template_chosen: bool,
     title: Entity<InputState>,
@@ -236,7 +241,137 @@ pub struct NewIssuePage {
     focus: FocusHandle,
 }
 
+enum FormControl {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
 impl NewIssuePage {
+    fn load_fields(&mut self, fields: Vec<FormField>, window: &mut Window, cx: &mut Context<Self>) {
+        self.controls.clear();
+        self.fields = fields;
+        for (i, f) in self.fields.iter().enumerate() {
+            let control = match f.kind.as_str() {
+                "input" => {
+                    let input = cx.new(|cx| {
+                        InputState::new(window, cx).placeholder(f.placeholder.clone()).default_value(f.value.clone())
+                    });
+                    cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change)
+                            && let Some(FormControl::Line(active)) = this.controls.get(&i)
+                            && *active == input
+                        {
+                            this.fields[i].value = input.read(cx).value().to_string();
+                            this.keep_draft(cx);
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    FormControl::Line(input)
+                }
+                "textarea" => {
+                    let area = cx.new(|cx| {
+                        TextareaState::new(window, cx)
+                            .auto_grow(3, 12)
+                            .placeholder(f.placeholder.clone())
+                            .default_value(f.value.clone())
+                    });
+                    cx.subscribe(&area, move |this, input, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change)
+                            && let Some(FormControl::Area(active)) = this.controls.get(&i)
+                            && *active == input
+                        {
+                            this.fields[i].value = input.read(cx).value().to_string();
+                            this.keep_draft(cx);
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    FormControl::Area(area)
+                }
+                _ => continue,
+            };
+            self.controls.insert(i, control);
+        }
+    }
+    fn choose_option(&mut self, i: usize, j: usize, cx: &mut Context<Self>) {
+        let Some(field) = self.fields.get_mut(i) else { return };
+        if j >= field.options.len() {
+            return;
+        }
+        let checked = !field.options[j].checked;
+        if field.kind == "dropdown" && !field.multiple {
+            for o in &mut field.options {
+                o.checked = false;
+            }
+        }
+        field.options[j].checked = checked;
+        self.keep_draft(cx);
+        cx.notify();
+    }
+    fn form_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                if f.kind == "markdown" {
+                    return div().child(f.value.clone()).into_any_element();
+                }
+                let label = format!("{}{}", f.label, if f.required { " *" } else { "" });
+                let mut row = vstack(6.).child(strong(label.clone())).when(!f.description.is_empty(), |d| {
+                    d.child(div().text_color(color(cx.palette().fg_muted)).child(f.description.clone()))
+                });
+                match self.controls.get(&i) {
+                    Some(FormControl::Line(input)) => row = row.child(Input::new(input).aria_label(label)),
+                    Some(FormControl::Area(area)) => row = row.child(Textarea::new(area).aria_label(label)),
+                    None if f.kind == "dropdown" => {
+                        let selected = f
+                            .options
+                            .iter()
+                            .filter(|o| o.checked)
+                            .map(|o| o.label.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let view = cx.weak_entity();
+                        row = row.child(
+                            Button::new(("form-select", i))
+                                .label(if selected.is_empty() { "Select…".into() } else { selected })
+                                .accessibility_label(label)
+                                .dropdown_caret(true)
+                                .dropdown_menu(move |mut menu, _, cx| {
+                                    let Some(page) = view.upgrade() else { return menu };
+                                    let Some(field) = page.read(cx).fields.get(i) else { return menu };
+                                    menu = menu.scrollable(true).max_h(px(320.));
+                                    for (j, opt) in field.options.iter().enumerate() {
+                                        let view = view.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(opt.label.clone()).checked(opt.checked).on_click(
+                                                move |_, _, cx| {
+                                                    let _ = view.update(cx, |this, cx| this.choose_option(i, j, cx));
+                                                },
+                                            ),
+                                        );
+                                    }
+                                    menu
+                                }),
+                        );
+                    }
+                    None => {
+                        for (j, o) in f.options.iter().enumerate() {
+                            row = row.child(
+                                Checkbox::new(SharedString::from(format!("form-{i}-{j}")))
+                                    .label(format!("{}{}", o.label, if o.required { " *" } else { "" }))
+                                    .checked(o.checked)
+                                    .on_change(cx.listener(move |this, _: &bool, _, cx| this.choose_option(i, j, cx))),
+                            );
+                        }
+                    }
+                }
+                row.into_any_element()
+            })
+            .collect()
+    }
+
     pub fn new(account: u64, repo: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this: &mut Self, cx| {
             if this.save_draft.is_some() {
@@ -290,6 +425,8 @@ impl NewIssuePage {
             repo,
             keys: HashSet::new(),
             templates: vec![],
+            fields: vec![],
+            controls: HashMap::new(),
             template_chosen,
             title,
             body,
@@ -312,6 +449,7 @@ impl NewIssuePage {
             save_draft: None,
             focus: cx.focus_handle(),
         };
+        this.load_fields(draft.fields, window, cx);
         this.reload(cx);
         this.ask(cx);
         this
@@ -371,12 +509,18 @@ impl NewIssuePage {
             if let Ok(Some(page)) = store.page(self.account, &key)
                 && page.body.len() <= 64 * 1024
                 && let Some(form) = IssueTemplate::from_yaml(&entry.name, &page.body)
-                && !self
-                    .templates
-                    .iter()
-                    .any(|tpl| tpl.filename == form.filename || tpl.name.eq_ignore_ascii_case(&form.name))
             {
-                self.templates.push(form);
+                if let Some(tpl) = self
+                    .templates
+                    .iter_mut()
+                    .find(|tpl| tpl.filename == form.filename || tpl.name.eq_ignore_ascii_case(&form.name))
+                {
+                    if !form.fields.is_empty() {
+                        *tpl = form;
+                    }
+                } else {
+                    self.templates.push(form);
+                }
             }
         }
         self.known_assignees =
@@ -398,6 +542,7 @@ impl NewIssuePage {
 
     fn flush_draft(&self, cx: &App) {
         let draft = IssueDraft {
+            fields: self.fields.clone(),
             title: self.title.read(cx).value().to_string(),
             body: self.body.read(cx).value(cx).to_string(),
             labels: self.labels.clone(),
@@ -426,11 +571,14 @@ impl NewIssuePage {
 
     fn choose_template(&mut self, tpl: Option<&IssueTemplate>, window: &mut Window, cx: &mut Context<Self>) {
         self.template_chosen = true;
+        self.load_fields(tpl.map(|t| t.fields.clone()).unwrap_or_default(), window, cx);
         if let Some(tpl) = tpl {
             if let Some(t) = &tpl.title {
                 self.title.update(cx, |i, cx| i.set_value(t.clone(), window, cx));
             }
-            if let Some(b) = &tpl.body {
+            if self.fields.is_empty()
+                && let Some(b) = &tpl.body
+            {
                 self.body.update(cx, |ed, cx| ed.set_value(b.clone(), window, cx));
             }
         }
@@ -440,14 +588,21 @@ impl NewIssuePage {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
-        if self.pending_id.is_some() {
+        if self.pending_id.is_some() || !self.fields.iter().all(FormField::complete) {
             return;
         }
         let title = self.title.read(cx).value().trim().to_string();
         if title.is_empty() {
             return;
         }
-        let body = self.body.read(cx).value(cx).to_string();
+        let extra = self.body.read(cx).value(cx).to_string();
+        let body = self
+            .fields
+            .iter()
+            .filter_map(FormField::markdown)
+            .chain((!extra.is_empty()).then_some(extra))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let action = Action::CreateIssue {
             repo: self.repo.clone(),
             title,
@@ -962,6 +1117,14 @@ impl Render for NewIssuePage {
                                     .children(error_banner)
                                     .children(created_banner)
                                     .child(Input::new(&self.title).aria_label("Issue title"))
+                                    .children(self.form_rows(cx))
+                                    .when(!self.fields.iter().all(FormField::complete), |d| {
+                                        d.child(
+                                            div()
+                                                .text_color(color(p.fg_muted))
+                                                .child("Complete the required fields marked with *."),
+                                        )
+                                    })
                                     .child(self.body.clone())
                                     .child(
                                         hstack(12.)
@@ -987,7 +1150,11 @@ impl Render for NewIssuePage {
                                                 Button::new("create-issue")
                                                     .primary()
                                                     .label(if submitting { "Creating…" } else { "Create issue" })
-                                                    .disabled(empty_title || submitting)
+                                                    .disabled(
+                                                        empty_title
+                                                            || submitting
+                                                            || !self.fields.iter().all(FormField::complete),
+                                                    )
                                                     .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                                             ),
                                     ),

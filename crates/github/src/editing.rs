@@ -73,11 +73,63 @@ pub struct IssueTemplate {
     pub title: Option<String>,
     pub body: Option<String>,
     pub filename: Option<String>,
+    #[serde(skip)]
+    pub fields: Vec<FormField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FormField {
+    pub kind: String,
+    pub label: String,
+    pub description: String,
+    pub placeholder: String,
+    pub value: String,
+    pub required: bool,
+    pub multiple: bool,
+    pub options: Vec<FormOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FormOption {
+    pub label: String,
+    pub required: bool,
+    pub checked: bool,
+}
+
+impl FormField {
+    pub fn complete(&self) -> bool {
+        self.options.iter().all(|o| !o.required || o.checked)
+            && (!self.required
+                || match self.kind.as_str() {
+                    "dropdown" | "checkboxes" => self.options.iter().any(|o| o.checked),
+                    _ => !self.value.trim().is_empty(),
+                })
+    }
+    pub fn markdown(&self) -> Option<String> {
+        let value = match self.kind.as_str() {
+            "markdown" => return None,
+            "checkboxes" => self
+                .options
+                .iter()
+                .map(|o| format!("- [{}] {}", if o.checked { "x" } else { " " }, o.label))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            "dropdown" => {
+                self.options.iter().filter(|o| o.checked).map(|o| o.label.as_str()).collect::<Vec<_>>().join(", ")
+            }
+            _ => self.value.clone(),
+        };
+        if self.label.is_empty() {
+            Some(value)
+        } else {
+            Some(format!("### {}\n\n{}", self.label, if value.trim().is_empty() { "_No response_" } else { &value }))
+        }
+    }
 }
 
 impl IssueTemplate {
-    /// Reads an issue form from `.github/ISSUE_TEMPLATE`: its heading fields become a
-    /// Markdown skeleton, since Oxel edits issues as text rather than as a web form.
     pub fn from_yaml(filename: &str, text: &str) -> Option<Self> {
         let form: serde_json::Value = serde_saphyr::from_str(text).ok()?;
         let name = form.get("name")?.as_str()?.trim();
@@ -88,6 +140,8 @@ impl IssueTemplate {
             form.get(key).and_then(serde_json::Value::as_str).filter(|s| !s.trim().is_empty()).map(String::from)
         };
         let mut sections = Vec::new();
+        let mut fields = Vec::new();
+        let mut controls = 0;
         for field in form.get("body").and_then(serde_json::Value::as_array).into_iter().flatten() {
             let kind = field.get("type").and_then(serde_json::Value::as_str).unwrap_or_default();
             let attrs = field.get("attributes");
@@ -96,6 +150,35 @@ impl IssueTemplate {
                 .and_then(serde_json::Value::as_str)
                 .map(str::trim)
                 .unwrap_or_default();
+            if matches!(kind, "markdown" | "checkboxes" | "dropdown" | "input" | "textarea") {
+                let a = &field["attributes"];
+                let attr = |key: &str| a[key].as_str().unwrap_or_default().to_owned();
+                let options: Vec<_> = a["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .filter_map(|(i, o)| {
+                        let name = o.as_str().or_else(|| o["label"].as_str())?;
+                        Some(FormOption {
+                            label: name.into(),
+                            required: o["required"] == true,
+                            checked: kind == "dropdown" && a["default"].as_u64() == Some(i as u64),
+                        })
+                    })
+                    .collect();
+                controls += 1 + options.len();
+                fields.push(FormField {
+                    kind: kind.into(),
+                    label: label.into(),
+                    description: attr("description"),
+                    placeholder: attr("placeholder"),
+                    value: attr("value"),
+                    required: field["validations"]["required"] == true,
+                    multiple: a["multiple"] == true,
+                    options,
+                });
+            }
             match kind {
                 "markdown" => {
                     if let Some(value) = attrs
@@ -137,6 +220,7 @@ impl IssueTemplate {
             title: field("title"),
             body: (!sections.is_empty()).then(|| sections.join("\n\n")),
             filename: Some(filename.to_string()),
+            fields: if controls <= 128 && fields.len() <= 32 { fields } else { vec![] },
         })
     }
 }
@@ -242,6 +326,19 @@ body:
         );
     }
 
+    #[test]
+    fn required_choices_and_text_survive_a_draft_round_trip() {
+        let form = "name: Bug\nbody:\n - type: input\n   attributes: {label: Version}\n   validations: {required: true}\n - type: dropdown\n   attributes: {label: OS, options: [Mac, Linux], default: 1}\n - type: checkboxes\n   attributes:\n    options:\n     - {label: Confirm, required: true}";
+        let mut fields = IssueTemplate::from_yaml("bug.yml", form).unwrap().fields;
+        assert!(!fields[0].complete());
+        assert!(!fields[2].complete());
+        fields[0].value = "1".into();
+        fields[2].options[0].checked = true;
+        let saved: Vec<FormField> = serde_json::from_value(serde_json::to_value(&fields).unwrap()).unwrap();
+        assert!(saved.iter().all(FormField::complete));
+        assert_eq!(saved[1].markdown().unwrap(), "### OS\n\nLinux");
+        assert_eq!(saved[2].markdown().unwrap(), "- [x] Confirm");
+    }
     #[test]
     fn issue_template_config_is_not_a_form() {
         assert_eq!(IssueTemplate::from_yaml("config.yml", "blank_issues_enabled: false\n"), None);

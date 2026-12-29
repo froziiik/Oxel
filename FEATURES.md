@@ -45,7 +45,7 @@ This list describes [Oxel](README.md) on macOS. The [Windows and Linux builds](R
 
 ### YAML issue forms
 
-Oxel opens YAML issue forms as editable Markdown. Input fields and dropdowns become headings, and checkbox options become task lists. GitHub's required-field rules aren't enforced in the editor.
+Native issue forms support inputs, text areas, dropdowns and checkboxes. Forms over 32 fields or 128 combined fields and options open as Markdown without required-field checks.
 
 The template chooser reads up to 16 YAML files of at most 64 KiB each from `.github/ISSUE_TEMPLATE`, skipping `config.yml` and `config.yaml`.
 
@@ -115,3 +115,5 @@ If GitHub adds an API for one of these, it can move up. Oxel itself won't get a 
 - Repository READMEs show estimates of three minutes or more at 220 prose words per minute, excluding code blocks.
 
 - The offline header shows when the active page or inbox last refreshed, when known.
+
+- New issue forms validate required fields and checkbox options before submitting Markdown. Try Flight report in acme/rocket on the demo.

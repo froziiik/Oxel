@@ -635,6 +635,33 @@ pub fn handle_rest(code: &DemoCode, segs: &[&str], query: &str, accept: Option<&
         }
         ["repos", "acme", "rocket", "contents", rest @ ..] => {
             let path = rest.iter().map(|s| super::pct_decode_lossy(s)).collect::<Vec<_>>().join("/");
+            if path == ".github/ISSUE_TEMPLATE" {
+                return Some((200, json!([{"name":"report.yml","type":"file","size":512}])));
+            }
+            if path == ".github/ISSUE_TEMPLATE/report.yml" && want_raw {
+                return Some((
+                    200,
+                    Value::String(
+                        r#"name: Flight report
+description: Report a launch problem
+body:
+  - type: input
+    attributes: {label: Version}
+    validations: {required: true}
+  - type: dropdown
+    attributes: {label: Platform, options: [Mac, Windows, Linux]}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: Steps}
+  - type: checkboxes
+    attributes:
+      options:
+        - {label: Checked existing issues, required: true}
+"#
+                        .into(),
+                    ),
+                ));
+            }
             if let Some(bytes) = super::samples::bytes(&path) {
                 if want_raw {
                     return Some((200, Value::String(String::from_utf8_lossy(bytes).into_owned())));

@@ -23,3 +23,5 @@
 - Repository READMEs show estimates of three minutes or more at 220 prose words per minute, excluding code blocks.
 
 - The offline header shows when the active page or inbox last refreshed, when known.
+
+- New issue forms validate required fields and checkbox options before submitting Markdown. Try Flight report in acme/rocket on the demo.
