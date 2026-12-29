@@ -328,6 +328,22 @@ impl Workspace {
                     .item(menu_item("Copy as Markdown", Octicon::Copy).on_click(move |_, window, cx| {
                         ui::copy_text(markdown.clone(), window, cx);
                     }))
+                    .item(entry("Copy all tab links as Markdown", Octicon::Copy, |this, _, window, cx| {
+                        let links = this
+                            .tabs
+                            .iter()
+                            .map(|tab| {
+                                let route = &tab.place.route;
+                                let title =
+                                    tab.page.as_ref().map_or_else(|| route.title().into(), |page| page.title(cx));
+                                format!(
+                                    "- {}",
+                                    views::markdown_link(&title.replace(['\r', '\n'], " "), &route_url(route, cx))
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        ui::copy_text_with_notice(links.join("\n"), "Tab links copied", window, cx);
+                    }))
                     .item(
                         menu_item("Open in browser", Octicon::LinkExternal)
                             .action(Box::new(OpenInBrowser))

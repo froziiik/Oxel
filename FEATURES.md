@@ -89,3 +89,7 @@ The template chooser reads up to 16 YAML files of at most 64 KiB each from `.git
 | Classroom, GitHub Models, migrations, managing GitHub Apps, private registries, Copilot seats, administering an enterprise | Rarely needed in a desktop app |
 
 If GitHub adds an API for one of these, it can move up. Oxel itself won't get a webview or a plugin system.
+
+## RC4 additions
+
+- Right-click a tab to copy all tab links as a Markdown list, including local tabs.
