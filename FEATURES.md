@@ -95,3 +95,5 @@ If GitHub adds an API for one of these, it can move up. Oxel itself won't get a 
 - Right-click a tab to copy all tab links as a Markdown list, including local tabs.
 
 - The tab menu lists up to 15 recently closed pages, newest first.
+
+- The command palette also highlights matching repository names when creating issues and pull requests.

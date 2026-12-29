@@ -3,3 +3,5 @@
 - Right-click a tab to copy all tab links as a Markdown list, including local tabs.
 
 - The tab menu lists up to 15 recently closed pages, newest first.
+
+- The command palette also highlights matching repository names when creating issues and pull requests.

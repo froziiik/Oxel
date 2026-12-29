@@ -87,7 +87,8 @@ impl Palette {
             CreateKind::Issue => Octicon::IssueOpened,
             CreateKind::Pull => Octicon::GitPullRequest,
         };
-        let row = |name: &str| Entry::new(name, icon, cx.palette().fg_open, Pick::Go(kind.route(name.into()))).plain();
+        let q = Query::new(text);
+        let row = |name: &str| Entry::new(name, icon, cx.palette().fg_open, Pick::Go(kind.route(name.into()))).row(&q);
         let mut rows: Vec<_> = self
             .entries
             .repos
