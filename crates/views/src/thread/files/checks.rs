@@ -176,6 +176,30 @@ fn engine_may_wake_page_from_its_threads(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn unviewed_navigation_skips_filtered_files_and_wraps(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let window = open_page(dir.path(), cx);
+    window
+        .update(cx, |page, _, cx| {
+            page.model.viewed.insert("src/engine.rs".into());
+            page.change_filter(|f| f.hide_generated = true, cx);
+            let current = |page: &ThreadPage| {
+                let state = page.files.as_ref().unwrap();
+                state.file_at(state.list.logical_scroll_top().item_ix)
+            };
+            page.next_unviewed(cx);
+            assert_eq!(current(page), Some(2));
+            page.model.viewed.clear();
+            page.next_unviewed(cx);
+            assert_eq!(current(page), Some(0));
+            page.change_filter(|f| f.name = "no-such-file".into(), cx);
+            page.next_unviewed(cx);
+            assert!(page.files.as_ref().unwrap().order.as_ref().unwrap().is_empty());
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn filter_by_name_leaves_one_file_or_nothing(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let window = open_page(dir.path(), cx);
