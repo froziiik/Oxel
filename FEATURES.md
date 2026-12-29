@@ -43,6 +43,12 @@ This list describes [Oxel](README.md) on macOS. The [Windows and Linux builds](R
 | **Insights** | Pulse, contributors, commits, code frequency, traffic with a longer history kept on this Mac, stars over time, dependencies with export, community standards, Actions performance |
 | **Security** | Dependabot, code scanning and secret scanning alerts: filter, group, close several with a reason, reopen, assign, Copilot fixes, a secret shown only on a click. Advisories: drafts with a CVSS calculator, private reports, CVE, private fork, publishing. GitHub's advisory database, one list over all your repositories, switches for admins, and push protection in the git client. Policy and code quality to read |
 
+### YAML issue forms
+
+Oxel opens YAML issue forms as editable Markdown. Input fields and dropdowns become headings, and checkbox options become task lists. GitHub's required-field rules aren't enforced in the editor.
+
+The template chooser reads up to 16 YAML files of at most 64 KiB each from `.github/ISSUE_TEMPLATE`, skipping `config.yml` and `config.yaml`.
+
 ## 🚧 Coming later
 
 ### Planned
