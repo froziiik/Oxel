@@ -181,7 +181,7 @@ fn unviewed_navigation_skips_filtered_files_and_wraps(cx: &mut TestAppContext) {
     let window = open_page(dir.path(), cx);
     window
         .update(cx, |page, _, cx| {
-            page.model.viewed.insert("src/engine.rs".into());
+            Arc::get_mut(&mut page.model).unwrap().viewed.insert("src/engine.rs".into());
             page.change_filter(|f| f.hide_generated = true, cx);
             let current = |page: &ThreadPage| {
                 let state = page.files.as_ref().unwrap();
@@ -189,7 +189,7 @@ fn unviewed_navigation_skips_filtered_files_and_wraps(cx: &mut TestAppContext) {
             };
             page.next_unviewed(cx);
             assert_eq!(current(page), Some(2));
-            page.model.viewed.clear();
+            Arc::get_mut(&mut page.model).unwrap().viewed.clear();
             page.next_unviewed(cx);
             assert_eq!(current(page), Some(0));
             page.change_filter(|f| f.name = "no-such-file".into(), cx);
