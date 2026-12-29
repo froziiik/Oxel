@@ -1,7 +1,6 @@
 use super::*;
 
 const SIGNS: &[(char, &str)] = &[
-    ('~', "Open tabs"),
     ('>', "Actions"),
     ('@', "People"),
     ('#', "Pull requests and issues"),
@@ -10,6 +9,7 @@ const SIGNS: &[(char, &str)] = &[
     ('!', "Branches"),
     ('$', "Symbols"),
     ('?', "Help"),
+    ('~', "Open tabs"),
 ];
 
 fn split(text: &str) -> (char, &str) {
