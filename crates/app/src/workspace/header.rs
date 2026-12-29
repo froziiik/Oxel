@@ -11,6 +11,10 @@ use views::{How, ProfileTab, Route, avatar, hub, repos::setup::choose_folder};
 use super::{AddAccount, NewTab, OpenSettings, ToggleMenu, Workspace};
 use crate::palette::CreateKind;
 
+fn refresh_time(place: &views::Place, account: u64, inbox: Option<u64>, page: Option<u64>) -> Option<u64> {
+    if place.route == Route::Inbox { inbox } else { page.filter(|_| place.account == account) }
+}
+
 fn open(how: How, account: u64, route: Route, cx: &mut App) {
     hub(cx).clone().update(cx, |hub, cx| hub.open_as(how, account, route, cx));
 }
@@ -83,7 +87,7 @@ impl Workspace {
                     let since = status.offline_since.map(|at| at as i64).unwrap_or_else(ui::time::now);
                     // From when the page is that is on screen, if it's from before the connection broke.
                     let place = &self.tabs[self.active].place;
-                    let at = self.offline_page_time.filter(|_| place.account == a.id);
+                    let at = refresh_time(place, a.id, status.synced_at, self.offline_page_time);
                     let mut text = match ui::time::now() - since {
                         ..60 => "Offline. Showing what's saved".into(),
                         _ => format!("Offline since {}", clock(since)),
@@ -451,5 +455,19 @@ impl Workspace {
             ))
             .child(inbox)
             .child(self.account_menu(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+    #[test]
+    fn shared_inbox_uses_the_offline_accounts_sync_time() {
+        let inbox = super::super::first::inbox();
+        assert_eq!(refresh_time(&inbox, 1, Some(12), Some(24)), Some(12));
+        let page = views::Place { account: 2, route: Route::Home };
+        assert_eq!(refresh_time(&page, 1, Some(12), Some(24)), None);
+        assert_eq!(refresh_time(&page, 2, Some(12), Some(24)), Some(24));
     }
 }

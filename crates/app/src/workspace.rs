@@ -1635,9 +1635,6 @@ impl Workspace {
             if status.health != sync::Health::Offline {
                 return None;
             }
-            if place.route == Route::Inbox {
-                return status.synced_at;
-            }
             hub.store.page_time(place.account, &place.route.main_answer()?.key()).ok().flatten()
         });
     }
