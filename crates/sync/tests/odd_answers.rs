@@ -298,7 +298,7 @@ fn odd_answers_never_panic_or_empty_cached_pages() {
         ("profile", profile::profile("mona-dev"), json_check::<ProfileAnswer>(|a| a.repository_owner.is_some())),
         (
             "profile_calendar",
-            profile::calendar("mona-dev", None),
+            profile::calendar("mona-dev", None, None),
             json_check::<ContributionsAnswer>(|a| a.user.is_some()),
         ),
     ];

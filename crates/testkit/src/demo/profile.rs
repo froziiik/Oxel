@@ -121,6 +121,7 @@ fn calendar(login: &str, vars: &Value) -> Value {
         .rev()
         .map(|back| {
             let (count, level) = day(login, back + shift);
+            let count = if vars["org"].is_string() { count / 2 } else { count };
             json!({
                 "date": &ago((back + shift) * DAY)[..10],
                 "contributionCount": count,
@@ -133,6 +134,10 @@ fn calendar(login: &str, vars: &Value) -> Value {
     let weeks: Vec<Value> = days.chunks(7).map(|week| json!({"contributionDays": week})).collect();
     json!({
         "restrictedContributionsCount": 12,
+        "totalCommitContributions": if vars["org"].is_string(){40}else{89},
+        "totalIssueContributions":1,"totalPullRequestContributions":10,"totalPullRequestReviewContributions":0,
+        "commitContributionsByRepository":[{"repository":{"nameWithOwner":if vars["org"]=="O_moonbase"{"moonbase/api"}else{"acme/rocket"}}}],
+        "issueContributionsByRepository":[],"pullRequestContributionsByRepository":[],"pullRequestReviewContributionsByRepository":[],
         "contributionCalendar": {"totalContributions": total, "weeks": weeks},
     })
 }
@@ -157,6 +162,10 @@ fn activity(login: &str, vars: &Value) -> Value {
             .collect()
     };
 
+    if let Some(org) = vars["org"].as_str() {
+        let repo = if org == "O_moonbase" { "moonbase/api" } else { "acme/rocket" };
+        return json!({"commitContributionsByRepository":commit_rows(&[(repo,2)])});
+    }
     if single_day {
         // A single-day query returns focused activity for that specific UTC date.
         let day_num: u64 = from_day.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(1);

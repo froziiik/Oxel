@@ -37,10 +37,15 @@ query RepoHead($owner: String!, $name: String!) {
 }";
 
 const CALENDAR: &str = "\
-query Calendar($login: String!, $from: DateTime, $to: DateTime) {
+query Calendar($login: String!, $from: DateTime, $to: DateTime, $org: ID) {
   user(login: $login) {
-    contributionsCollection(from: $from, to: $to) {
+    contributionsCollection(from: $from, to: $to, organizationID: $org) {
       restrictedContributionsCount
+      totalCommitContributions totalIssueContributions totalPullRequestContributions totalPullRequestReviewContributions
+      commitContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
+      issueContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
+      pullRequestContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
+      pullRequestReviewContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
       contributionCalendar {
         totalContributions
         weeks { contributionDays { date contributionCount contributionLevel weekday } }
@@ -50,9 +55,9 @@ query Calendar($login: String!, $from: DateTime, $to: DateTime) {
 }";
 
 const ACTIVITY: &str = "\
-query Activity($login: String!, $from: DateTime!, $to: DateTime!) {
+query Activity($login: String!, $from: DateTime!, $to: DateTime!, $org: ID) {
   user(login: $login) {
-    contributionsCollection(from: $from, to: $to) {
+    contributionsCollection(from: $from, to: $to, organizationID: $org) {
       restrictedContributionsCount
       hasActivityInThePast
       commitContributionsByRepository(maxRepositories: 25) { ...In contributions(first: 1) { totalCount } }
@@ -87,15 +92,22 @@ pub fn profile(login: &str) -> Want {
     graph("Profile", format!("{PROFILE}{CARD}"), &json!({ "login": login }))
 }
 
+fn scoped(mut vars: Value, organization: Option<&str>) -> Value {
+    if let Some(id) = organization {
+        vars["org"] = json!(id);
+    }
+    vars
+}
+
 /// The squares of one year, or of the last twelve months.
-pub fn calendar(login: &str, year: Option<i32>) -> Want {
+pub fn calendar(login: &str, year: Option<i32>, organization: Option<&str>) -> Want {
     let variables = match year {
         Some(y) => {
             json!({ "login": login, "from": format!("{y}-01-01T00:00:00Z"), "to": format!("{y}-12-31T23:59:59Z") })
         }
         None => json!({ "login": login }),
     };
-    graph("Calendar", CALENDAR.into(), &variables)
+    graph("Calendar", CALENDAR.into(), &scoped(variables, organization))
 }
 
 /// Number of days in a calendar month (1..=12), accounting for leap years.
@@ -189,18 +201,26 @@ pub fn next_active_month(
 }
 
 /// What someone did in one month, counted from 1.
-pub fn activity(login: &str, year: i32, month: u32) -> Want {
+pub fn activity(login: &str, year: i32, month: u32, organization: Option<&str>) -> Want {
     let days = days_in_month(year, month);
     let from = format!("{year:04}-{month:02}-01T00:00:00Z");
     let to = format!("{year:04}-{month:02}-{days:02}T23:59:59Z");
-    graph("Activity", format!("{ACTIVITY}{CARD}"), &json!({ "login": login, "from": from, "to": to }))
+    graph(
+        "Activity",
+        format!("{ACTIVITY}{CARD}"),
+        &scoped(json!({ "login": login, "from": from, "to": to }), organization),
+    )
 }
 
 /// What someone did on a single UTC day (`YYYY-MM-DD`).
-pub fn activity_day(login: &str, day: &str) -> Want {
+pub fn activity_day(login: &str, day: &str, organization: Option<&str>) -> Want {
     let from = format!("{day}T00:00:00Z");
     let to = format!("{day}T23:59:59Z");
-    graph("Activity", format!("{ACTIVITY}{CARD}"), &json!({ "login": login, "from": from, "to": to }))
+    graph(
+        "Activity",
+        format!("{ACTIVITY}{CARD}"),
+        &scoped(json!({ "login": login, "from": from, "to": to }), organization),
+    )
 }
 
 /// A list on a profile.
@@ -266,7 +286,7 @@ mod tests {
 
     #[test]
     fn a_month_ends_on_its_last_day() {
-        let to = |y, m| match activity("mona", y, m) {
+        let to = |y, m| match activity("mona", y, m, None) {
             Want::Graph { variables, .. } => {
                 serde_json::from_str::<Value>(&variables).unwrap()["to"].as_str().unwrap().to_string()
             }
@@ -282,6 +302,7 @@ mod tests {
         let first = list("mona", List::Stars, None).key();
         assert_ne!(first, list("mona", List::Stars, Some("abc")).key());
         assert_ne!(first, list("mona", List::Repositories, None).key());
-        assert_ne!(calendar("mona", None).key(), calendar("mona", Some(2025)).key());
+        assert_ne!(calendar("mona", None, Some("org")).key(), calendar("mona", None, None).key());
+        assert_ne!(calendar("mona", None, None).key(), calendar("mona", Some(2025), None).key());
     }
 }

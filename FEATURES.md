@@ -117,3 +117,5 @@ If GitHub adds an API for one of these, it can move up. Oxel itself won't get a 
 - The offline header shows when the active page or inbox last refreshed, when known.
 
 - New issue forms validate required fields and checkbox options before submitting Markdown. Try Flight report in acme/rocket on the demo.
+
+- Profile overview includes a four-axis contribution chart, repository links, organization filters and a local visibility setting.

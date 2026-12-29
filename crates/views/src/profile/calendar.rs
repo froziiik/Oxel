@@ -22,6 +22,9 @@ pub struct DaySelected(pub Option<String>);
 #[derive(Default)]
 pub struct CalendarView {
     days: Option<Calendar>,
+    pub(super) overview: Option<super::Overview>,
+    pub(super) account: u64,
+    pub(super) hide_overview: bool,
     /// `None` is the last twelve months.
     year: Option<i32>,
     /// Room for the whole box, which the page knows.
@@ -73,10 +76,7 @@ fn months(weeks: &[github::profile::Week]) -> Vec<(usize, &'static str)> {
 
 impl CalendarView {
     pub fn set(&mut self, days: Option<Calendar>, year: Option<i32>, cx: &mut Context<Self>) {
-        // While another year is on its way, the old one stays, so nothing jumps.
-        if days.is_some() || self.days.is_none() {
-            (self.days, self.year) = (days, year);
-        }
+        (self.days, self.year) = (days, year);
         self.over = None;
         cx.notify();
     }
@@ -303,7 +303,10 @@ impl Render for CalendarView {
                         .child(div().pr(px(2.)).child("Less"))
                         .children(legend)
                         .child(div().pl(px(2.)).child("More")),
-                ),
+                )
+                .when(!self.hide_overview, |d| {
+                    d.children(self.overview.as_ref().map(|o| o.draw(self.account, self.width, cx)))
+                }),
         )
     }
 }

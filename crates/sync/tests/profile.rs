@@ -101,7 +101,7 @@ fn profile_readmes_load_for_person_and_org_and_missing_caches_empty() {
 #[test]
 fn activity_fetches_month_details_and_single_day() {
     let world = World::new();
-    let month: ContributionsAnswer = world.get(profile::activity("mona-dev", 2026, 12));
+    let month: ContributionsAnswer = world.get(profile::activity("mona-dev", 2026, 12, None));
     let cc = &month.user.unwrap().contributions_collection;
     assert!(cc.has_activity_in_the_past);
     assert!(!cc.commit_contributions_by_repository.is_empty());
@@ -116,7 +116,7 @@ fn activity_fetches_month_details_and_single_day() {
     assert!(!issues.is_empty());
     assert!(issues[0].contributions.nodes.iter().flatten().any(|n| !n.issue.title.is_empty()));
 
-    let day: ContributionsAnswer = world.get(profile::activity_day("mona-dev", "2026-12-03"));
+    let day: ContributionsAnswer = world.get(profile::activity_day("mona-dev", "2026-12-03", None));
     let day_cc = &day.user.unwrap().contributions_collection;
     assert!(!day_cc.commit_contributions_by_repository.is_empty());
     let pr = day_cc.pull_request_contributions_by_repository[0].contributions.nodes[0].as_ref().unwrap();

@@ -380,6 +380,10 @@ pub struct Contributor {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Contributions {
+    pub total_commit_contributions: Option<u64>,
+    pub total_issue_contributions: Option<u64>,
+    pub total_pull_request_contributions: Option<u64>,
+    pub total_pull_request_review_contributions: Option<u64>,
     #[serde(deserialize_with = "or_default")]
     pub contribution_calendar: Calendar,
     /// In repositories this sign-in can't see, which GitHub only counts.

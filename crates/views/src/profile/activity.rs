@@ -70,11 +70,11 @@ impl ProfilePage {
         let today = today_utc();
         if let Some(day) = self.selected_day.clone() {
             let max_age = if force { 0 } else { wants::day_max_age(&day, today) };
-            self.want(wants::activity_day(&login, &day), max_age, cx);
+            self.want(wants::activity_day(&login, &day, self.organization.as_deref()), max_age, cx);
         } else {
             for &(year, month) in &self.shown_months.clone() {
                 let max_age = if force { 0 } else { wants::month_max_age(year, month, today) };
-                self.want(wants::activity(&login, year, month), max_age, cx);
+                self.want(wants::activity(&login, year, month, self.organization.as_deref()), max_age, cx);
             }
         }
     }
@@ -89,7 +89,8 @@ impl ProfilePage {
         let (account, login) = (self.account, &self.login);
         if let Some(day) = &self.selected_day {
             // Read strictly for the currently selected day so no other period can leak under this title.
-            let answer = hub.saved::<ContributionsAnswer>(account, &wants::activity_day(login, day));
+            let answer = hub
+                .saved::<ContributionsAnswer>(account, &wants::activity_day(login, day, self.organization.as_deref()));
             self.day_activity = answer.and_then(|a| a.user.as_ref().map(|u| u.contributions_collection.clone()));
         } else {
             self.day_activity = None;
@@ -97,7 +98,10 @@ impl ProfilePage {
                 .shown_months
                 .iter()
                 .map(|&(year, month)| {
-                    let answer = hub.saved::<ContributionsAnswer>(account, &wants::activity(login, year, month))?;
+                    let answer = hub.saved::<ContributionsAnswer>(
+                        account,
+                        &wants::activity(login, year, month, self.organization.as_deref()),
+                    )?;
                     answer.user.as_ref().map(|u| u.contributions_collection.clone())
                 })
                 .collect();
@@ -138,7 +142,7 @@ impl ProfilePage {
         self.shown_months.push(next);
         self.months.push(None);
         // Only ask for the newly appended month so "Show more activity" makes one request.
-        let want = wants::activity(&self.login, next.0, next.1);
+        let want = wants::activity(&self.login, next.0, next.1, self.organization.as_deref());
         self.want(want, wants::month_max_age(next.0, next.1, today), cx);
         self.reload(cx);
     }
@@ -508,7 +512,7 @@ impl ProfilePage {
             return div().into_any_element();
         };
         let period_id = format!("{year:04}-{month:02}");
-        let want = wants::activity(&self.login, year, month);
+        let want = wants::activity(&self.login, year, month, self.organization.as_deref());
         let did = self.months.get(index).and_then(Option::as_ref);
         let offer_sign_in = self.names_need_sign_in(index, cx);
         let title = hstack(8.)
@@ -526,7 +530,7 @@ impl ProfilePage {
         let Some(day) = self.selected_day.clone() else {
             return div().into_any_element();
         };
-        let want = wants::activity_day(&self.login, &day);
+        let want = wants::activity_day(&self.login, &day, self.organization.as_deref());
         let did = self.day_activity.as_ref();
         let clear = Button::new("clear-day")
             .xsmall()
