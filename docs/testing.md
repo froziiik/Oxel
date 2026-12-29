@@ -195,6 +195,8 @@ system and signal. Existing handlers, including stack overflow handlers, take pr
 Use `0.1.0-dev.1` for development builds, `0.1.0-rc.1` for release candidates and `0.1.0` for stable releases.
 Increment the counter for each preview. Start at 1 when the target version or channel changes.
 
+For every candidate and stable release, change the site badge, version text, notes, checksum and package links in `site/index.html` with the workspace version. Run `sh tools/check-release.sh` before merging and tagging. The Pages workflow deploys on main, while tags create draft releases. After publishing, verify the live badge, notes and all five asset links against the release, including the renamed Debian file.
+
 A tag must match the workspace version with a leading `v`. Use a heading like `## 0.1.0-rc.1` in `CHANGELOG.md`.
 The tag job needs all three systems to pass. `tools/release-packages.sh` checks the SHA-256 sums of the four packages and writes one `SHA256SUMS`, then the job creates a draft. A hyphen in the version
 marks a prerelease. With the secrets `APPLE_CERTIFICATE` (a Developer ID Application certificate as .p12, in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_NOTARY_KEY` (.p8 in base64), `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER`, the Mac job signs and notarizes. Without them it signs ad hoc and warns. Run `tools/careful.sh sh tools/check-release.sh` to exercise the version and notes checks.

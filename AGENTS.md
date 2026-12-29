@@ -187,7 +187,7 @@ tools/careful.sh cargo test --workspace --locked
 
 Additional checks when applicable:
 - **`Cargo.lock` changed:** `python3 -I tools/libraries.py --check` (regenerate with `python3 -I tools/libraries.py`).
-- **Version / `CHANGELOG.md` changed:** `sh tools/check-release.sh`.
+- **Every release, including RCs:** Update `site/index.html` in the version bump commit. Match the badge, preview text, notes, checksums and all four download links to the tag and published package filenames. Run `sh tools/check-release.sh` before merging or tagging. After publication, verify the deployed site and each asset link. See `docs/testing.md`.
 - **Icons or Primer color tokens changed:** `python3 tools/primer/generate.py` and verify all themes in `crates/ui/src/theme/schemes.rs`.
 - **UI changes:** inspect in **both light and dark themes** using `tools/shot.sh` or `tools/run.sh` against `testkit`'s `demo` server (`OXEL_HOME=/tmp/oxel-demo OXEL_GITHUB=http://127.0.0.1:4810 OXEL_FAKE_TOKENS=1:demo-1`). Never overwrite a running macOS binary in place (delete first) and never run two `tools/shot.sh` invocations concurrently against the same app bundle.
 - **Performance / memory / scrolling changes:** run `tools/measure.py --demo --check`, `tools/measure.py --large --check`, and `tools/measure.py --rounds 100 --check` on a release build with no other heavy work running. Never measure idle CPU during a `shot.sh` `wait` (the test driver redraws hidden windows at 60 Hz during `wait`).

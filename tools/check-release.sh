@@ -4,6 +4,27 @@ set -eu
 cd "$(dirname "$0")/.."
 # Also check the actual release candidate, before the tag is created.
 sh tools/release-notes.sh "v$(sh tools/release-version.sh)" >/dev/null
+version=$(sh tools/release-version.sh)
+case "$version" in
+  *-dev.*) ;; # Development builds are not advertised.
+  *)
+    python3 - "$version" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+version = sys.argv[1]
+site = Path('site/index.html').read_text()
+base = 'https://github.com/froziiik/Oxel/releases'
+files = ['SHA256SUMS', f'Oxel-{version}.dmg', f'Oxel-{version}-windows-x64.exe',
+         f'oxel_{version}_amd64.deb', f'Oxel-{version}-x86_64.AppImage']
+expected = [f'{base}/tag/v{version}'] * 2 + [f'{base}/download/v{version}/{f}' for f in files]
+links = re.findall(r'href="([^"]+/releases/(?:tag|download)/[^"]+)"', site)
+if sorted(links) != sorted(expected) or f'>v{version} ' not in site or f' {version} requires Git' not in site:
+    sys.exit(f'Update site/index.html for v{version} including badge, text, notes, checksums and packages')
+PY
+    ;;
+esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/tools"
