@@ -897,8 +897,8 @@ impl Workspace {
             match event {
                 PaletteEvent::Close => {}
                 PaletteEvent::Tab(id) => {
-                    if let Some(i) = self.tabs.iter().position(|t| t.id == *id) {
-                        self.show(i, window, cx);
+                    if let Some(i) = this.tabs.iter().position(|t| t.id == *id) {
+                        this.show(i, window, cx);
                     }
                 }
                 PaletteEvent::Go(route) => this.go(route.clone(), false, window, cx),
@@ -3105,6 +3105,22 @@ mod tests {
                 assert_eq!(this.tabs[2].place.route, routes[3]);
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn palette_tracks_a_tab_by_id_after_another_tab_closes(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let window = with_tabs(cx, dir.path(), &[Route::pull("acme/rocket", 1), Route::pull("acme/rocket", 2)]);
+        window
+            .update(cx, |this, window, cx| {
+                let id = this.tabs[2].id;
+                this.show(0, window, cx);
+                this.close_now(1, window, cx);
+                this.toggle_palette(window, cx);
+                this.palette.clone().unwrap().update(cx, |_, cx| cx.emit(PaletteEvent::Tab(id)));
+            })
+            .unwrap();
+        assert_eq!(window.update(cx, |this, _, _| this.active).unwrap(), 1);
     }
 
     #[gpui_kit::test]
