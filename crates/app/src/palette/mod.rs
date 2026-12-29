@@ -42,6 +42,7 @@ type Row = (CommandItem, Rc<Pick>, String);
 
 /// What picking a row does.
 enum Pick {
+    Tab(u64),
     Go(Route),
     Run(Box<dyn Action>),
     ChooseRepo(CreateKind),
@@ -63,6 +64,7 @@ pub struct Palette {
     groups: Vec<(SharedString, Vec<Row>)>,
     account: u64,
     entries: Entries,
+    tabs: Vec<Entry>,
     uses: Uses,
     level: Option<String>,
     previous: String,
@@ -88,6 +90,7 @@ struct Symbols {
 }
 
 pub enum PaletteEvent {
+    Tab(u64),
     Close,
     Go(Route),
     Run(Box<dyn Action>),
@@ -195,6 +198,7 @@ impl Palette {
             state,
             account,
             uses,
+            tabs: vec![],
             entries: Entries::read(account, cx),
             creating: None,
             here: None,
@@ -215,6 +219,18 @@ impl Palette {
     /// Says which page is below the palette.
     pub fn at(self, place: Place) -> Self {
         Self { here: Some(place), ..self }
+    }
+
+    pub fn with_tabs(mut self, tabs: impl Iterator<Item = (u64, String, Route)>, cx: &App) -> Self {
+        self.tabs = tabs
+            .map(|(id, name, route)| {
+                let detail = crate::workspace::tabs::tab_reference(&route)
+                    .or_else(|| route.section().map(|s| s.0))
+                    .unwrap_or_default();
+                Entry::new(name, route.icon(), cx.palette().fg_muted, Pick::Tab(id)).also(&detail).detail(detail)
+            })
+            .collect();
+        self
     }
 
     /// Lists what can be done on the page below.
@@ -348,10 +364,16 @@ impl Palette {
     fn confirm(&mut self, at: IndexPath, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, rows)) = self.groups.get(at.section) else { return };
         let Some((_, pick, key)) = rows.get(at.row) else { return };
-        self.uses.record(key.clone(), store::now());
-        let _ =
-            hub(cx).read(cx).store.set_account_setting(self.account, &format!("palette.{}", self.account), &self.uses);
+        if !matches!(**pick, Pick::Tab(_)) {
+            self.uses.record(key.clone(), store::now());
+            let _ = hub(cx).read(cx).store.set_account_setting(
+                self.account,
+                &format!("palette.{}", self.account),
+                &self.uses,
+            );
+        }
         match &**pick {
+            Pick::Tab(id) => cx.emit(PaletteEvent::Tab(*id)),
             Pick::Sign(c) => {
                 let sign = c.to_string();
                 self.state.update(cx, |s, cx| s.set_query(sign, window, cx));

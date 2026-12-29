@@ -5,3 +5,5 @@
 - The tab menu lists up to 15 recently closed pages, newest first.
 
 - The command palette also highlights matching repository names when creating issues and pull requests.
+
+- Type ~ in the command palette to search open tabs by title, repository or number.

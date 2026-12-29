@@ -25,7 +25,7 @@ impl Render for Dragged {
     }
 }
 
-pub(super) fn tab_reference(route: &Route) -> Option<String> {
+pub(crate) fn tab_reference(route: &Route) -> Option<String> {
     let (Route::Issue { repo, number } | Route::Pull { repo, number, .. }) = route else {
         return None;
     };

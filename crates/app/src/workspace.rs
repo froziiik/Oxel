@@ -4,7 +4,7 @@ mod first;
 mod header;
 mod menu;
 mod swipe;
-mod tabs;
+pub(crate) mod tabs;
 mod terminal;
 
 use std::{
@@ -867,7 +867,19 @@ impl Workspace {
         let place = self.tabs[self.active].place.clone();
         let mut actions = self.tabs[self.active].page.clone().map_or(vec![], |page| page.actions(cx));
         actions.push(views::history::palette_action(cx));
-        let palette = cx.new(|cx| Palette::new(window, cx).at(place).offering(actions, cx));
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|t| {
+                (
+                    t.id,
+                    t.page.as_ref().map_or_else(|| t.place.route.title(), |p| p.title(cx).to_string()),
+                    t.place.route.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let palette =
+            cx.new(|cx| Palette::new(window, cx).at(place).with_tabs(tabs.into_iter(), cx).offering(actions, cx));
         self.show_palette(palette, window, cx);
     }
 
@@ -884,6 +896,11 @@ impl Workspace {
             this.show(this.active, window, cx);
             match event {
                 PaletteEvent::Close => {}
+                PaletteEvent::Tab(id) => {
+                    if let Some(i) = self.tabs.iter().position(|t| t.id == *id) {
+                        self.show(i, window, cx);
+                    }
+                }
                 PaletteEvent::Go(route) => this.go(route.clone(), false, window, cx),
                 PaletteEvent::Page(action) => {
                     // Another page can have come to the front under it.

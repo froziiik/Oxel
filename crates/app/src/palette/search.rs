@@ -1,6 +1,7 @@
 use super::*;
 
 const SIGNS: &[(char, &str)] = &[
+    ('~', "Open tabs"),
     ('>', "Actions"),
     ('@', "People"),
     ('#', "Pull requests and issues"),
@@ -113,6 +114,7 @@ impl Palette {
         let repo = self.repository();
         let rank = |rows: &[Entry]| ranked(rows.iter(), &q, &self.uses, 100);
         match sign {
+            '~' => self.groups.push(("Open tabs".into(), rank(&self.tabs))),
             '?' => {
                 let help: Vec<_> = SIGNS
                     .iter()
@@ -200,6 +202,9 @@ impl Palette {
         let typed = find::fold(text);
         let named = !empty && self.entries.actions.iter().any(|a| a.lower.starts_with(&typed));
         let mut groups = vec![];
+        if !empty {
+            groups.push(("Open tabs".into(), ranked(self.tabs.iter(), &q, &self.uses, 5)));
+        }
         if let Some(route) = address(text) {
             let label = format!("Open {}", route.title());
             groups.push(("Go to".into(), vec![Entry::go(label, route, p).plain()]));

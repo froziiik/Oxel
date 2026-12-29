@@ -52,7 +52,7 @@ impl Entry {
         self
     }
 
-    fn also(mut self, extra: &str) -> Self {
+    pub(super) fn also(mut self, extra: &str) -> Self {
         self.lower.push(' ');
         self.lower.push_str(&find::fold(extra));
         self
