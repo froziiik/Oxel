@@ -293,7 +293,7 @@ impl Workspace {
                     },
                 ))
             })
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, window, cx| {
                 let entry = |label: &'static str, icon, does: fn(&mut Self, u64, &mut Window, &mut Context<Self>)| {
                     let view = view.clone();
                     menu_item(label, icon).on_click(move |_, window, cx| {
@@ -361,6 +361,24 @@ impl Workspace {
                 }
                 if !last {
                     menu = menu.item(entry("Close tabs to the right", Octicon::X, Self::close_right));
+                }
+                if let Some(this) = view.upgrade().filter(|v| !v.read(cx).closed.is_empty()) {
+                    let view = this.downgrade();
+                    menu = menu.submenu("Recently closed", window, cx, move |mut menu, _, cx| {
+                        let Some(this) = view.upgrade() else { return menu };
+                        for closed in this.read(cx).closed.iter().rev().take(15) {
+                            let id = closed.id;
+                            let view = view.clone();
+                            let route = &closed.place.route;
+                            menu = menu.item(
+                                menu_item(tab_reference(route).unwrap_or_else(|| route.title()), route.icon())
+                                    .on_click(move |_, window, cx| {
+                                        let _ = view.update(cx, |this, cx| this.reopen_id(id, window, cx));
+                                    }),
+                            );
+                        }
+                        menu
+                    });
                 }
                 menu.item(menu_item("Reopen closed tab", Octicon::History).action(Box::new(ReopenTab)))
             });

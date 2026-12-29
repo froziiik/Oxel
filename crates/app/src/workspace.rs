@@ -563,6 +563,7 @@ struct PendingNav {
 
 /// A closed tab remembered so Cmd-Shift-T can put it back where it was.
 struct Closed {
+    id: u64,
     place: Place,
     index: usize,
 }
@@ -2056,7 +2057,7 @@ impl Workspace {
         let closed = self.tabs.remove(index);
         self.recent.retain(|&id| id != closed.id);
         self.cycling = None;
-        self.closed.push(Closed { place: closed.place, index });
+        self.closed.push(Closed { id: closed.id, place: closed.place, index });
         if self.closed.len() > VISITS {
             self.closed.remove(0);
         }
@@ -2069,7 +2070,14 @@ impl Workspace {
     }
 
     fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(closed) = self.closed.pop() else { return };
+        if let Some(last) = self.closed.last() {
+            self.reopen_id(last.id, window, cx);
+        }
+    }
+
+    fn reopen_id(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.closed.iter().position(|c| c.id == id) else { return };
+        let closed = self.closed.remove(i);
         if closed.place.route == Route::Inbox
             && let Some(existing) = self.tabs.iter().position(|t| t.place.route == Route::Inbox)
         {
@@ -2879,7 +2887,11 @@ mod tests {
         let window = with_tabs(cx, dir.path(), &[Route::pull("acme/rocket", 7), other.clone()]);
         window
             .update(cx, |this, _, _| {
-                this.closed.push(Closed { place: Place { account: 1, route: Route::pull("acme/rocket", 9) }, index: 1 })
+                this.closed.push(Closed {
+                    id: 99,
+                    place: Place { account: 1, route: Route::pull("acme/rocket", 9) },
+                    index: 1,
+                })
             })
             .unwrap();
         let (routes, first) = move_to(window, Some("moon/ship"), cx);
@@ -2957,7 +2969,11 @@ mod tests {
         let window = with_tabs(cx, dir.path(), &[other.clone(), Route::pull("acme/rocket", 7)]);
         window
             .update(cx, |this, _, _| {
-                this.closed.push(Closed { place: Place { account: 1, route: Route::pull("acme/rocket", 9) }, index: 1 })
+                this.closed.push(Closed {
+                    id: 99,
+                    place: Place { account: 1, route: Route::pull("acme/rocket", 9) },
+                    index: 1,
+                })
             })
             .unwrap();
         let (routes, first) = move_to(window, None, cx);

@@ -1,3 +1,5 @@
 # RC4 changes
 
 - Right-click a tab to copy all tab links as a Markdown list, including local tabs.
+
+- The tab menu lists up to 15 recently closed pages, newest first.
