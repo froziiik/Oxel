@@ -762,7 +762,7 @@ impl Workspace {
             Change::Page(account, key) => {
                 if let Some(tab) = this.tabs.get(this.active)
                     && tab.place.account == *account
-                    && hub(cx).read(cx).engine.status(*account).health == sync::Health::Offline
+                    && views::hub(cx).read(cx).engine.status(*account).health == sync::Health::Offline
                     && tab.place.route.main_answer().is_some_and(|w| w.key() == *key)
                 {
                     this.refresh_offline_time(cx);
