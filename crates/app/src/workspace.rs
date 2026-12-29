@@ -3169,6 +3169,27 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn recently_closed_restores_only_the_selected_tab_once(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Route::pull("acme/rocket", 1);
+        let b = Route::pull("acme/rocket", 2);
+        let window = with_tabs(cx, dir.path(), &[a.clone(), b.clone()]);
+        window
+            .update(cx, |this, window, cx| {
+                let id = this.tabs[2].id;
+                this.close_now(2, window, cx);
+                this.close_now(1, window, cx);
+                this.reopen_id(id, window, cx);
+                this.reopen_id(id, window, cx);
+                assert_eq!(this.tabs.len(), 2);
+                assert_eq!(this.tabs[this.active].place.route, b);
+                assert_eq!(this.closed.len(), 1);
+                assert_eq!(this.closed[0].place.route, a);
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn reopen_restores_closed_tabs_at_their_old_positions(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (a, b, c) = (
