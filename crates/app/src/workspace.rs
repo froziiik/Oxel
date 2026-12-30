@@ -3718,9 +3718,10 @@ mod tests {
         cx.run_until_parked();
         window
             .update(cx, |this, _, cx| {
+                assert_eq!(hub(cx).read(cx).settings.view.header, settings::Header::Stays);
+                hub(cx).clone().update(cx, |h, _| h.settings.view.header = settings::Header::Scrolls);
                 this.header_hide = 40.;
                 this.header_tab = this.tabs[this.active].id;
-                assert_eq!(hub(cx).read(cx).settings.view.header, settings::Header::Scrolls);
                 hub(cx).clone().update(cx, |h, _| h.settings.view.header = settings::Header::Stays);
             })
             .unwrap();

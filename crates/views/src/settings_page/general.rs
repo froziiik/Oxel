@@ -288,7 +288,7 @@ impl General {
             segmented(
                 &["view", "header"],
                 header,
-                &[("Scrolls away", "scrolls", Header::Scrolls), ("Always visible", "stays", Header::Stays)],
+                &[("Always visible", "stays", Header::Stays), ("Scrolls away", "scrolls", Header::Scrolls)],
                 cx,
             ),
             cx,

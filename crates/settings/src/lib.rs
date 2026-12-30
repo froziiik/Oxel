@@ -65,7 +65,7 @@ pub const TEMPLATE: &str = "\
 # load_on_point = true # prefetch links you point at for 150 ms
 # preload_lists = true # prefetch the first ten visible threads in a list after a short pause
 # link_addresses = true # show where a link leads at the bottom of the window while pointing at it
-# header = \"scrolls\" # \"scrolls\" (header moves away when scrolling) or \"stays\" (always visible)
+# header = \"stays\" # \"stays\" (always visible) or \"scrolls\" (header moves away when scrolling)
 # lists = \"page\" # \"page\" (lists scroll the whole page) or \"box\" (lists scroll inside their box)
 # width = \"default\" # \"default\" (1216 px), \"wide\" (1536 px) or \"full\"
 # animate_images = true # play animated GIF and WebP images
@@ -194,7 +194,7 @@ cfg_enum! {
     ThreadTitle { Title, Number, Repository }
     InboxOpens { Tab, Here }
     Loading { Placeholders, PreviousPage }
-    Header { Scrolls, Stays }
+    Header { Stays, Scrolls }
     Lists { Page, Box }
     PageWidth { Default, Wide, Full }
     MergeMethod { Last, Merge, Squash, Rebase }
@@ -251,7 +251,7 @@ defaults!(
     Tabs => Self { restore: Restore::All, first: Start::Inbox, first_opens: FirstOpens::Here, swipe: true, double_click_pin: true, thread_title: ThreadTitle::Title, new: Start::Home },
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
     Inbox => Self { group_by: GroupBy::Date, mark_read_on_open: true, opens: InboxOpens::Tab },
-    View => Self { loading: Loading::Placeholders, load_on_point: true, preload_lists: true, link_addresses: true, header: Header::Scrolls, lists: Lists::Page, width: PageWidth::Default, animate_images: true },
+    View => Self { loading: Loading::Placeholders, load_on_point: true, preload_lists: true, link_addresses: true, header: Header::Stays, lists: Lists::Page, width: PageWidth::Default, animate_images: true },
     Cards => Self { enabled: true, people: true, repositories: true, issues_and_pulls: true, commits: true, teams: true, labels: true, milestones: true },
     Reviews => Self { keep_drafts_local: false },
     History => Self { record: true },
@@ -805,15 +805,15 @@ fn history_defaults_to_recording_and_pauses_on_an_invalid_value() {
 #[test]
 fn view_scrolling_settings_default_and_validate() {
     let defaults = Settings::parse("").0.view;
-    assert_eq!(defaults.header, Header::Scrolls);
+    assert_eq!(defaults.header, Header::Stays);
     assert_eq!(defaults.lists, Lists::Page);
-    let (s, problems) = Settings::parse("[view]\nheader = 'stays'\nlists = 'box'");
+    let (s, problems) = Settings::parse("[view]\nheader = 'scrolls'\nlists = 'box'");
     assert!(problems.is_empty());
-    assert_eq!(s.view.header, Header::Stays);
+    assert_eq!(s.view.header, Header::Scrolls);
     assert_eq!(s.view.lists, Lists::Box);
     let (s, problems) = Settings::parse("[view]\nheader = 'nope'\nlists = 'nope'");
     assert_eq!(problems.len(), 2);
-    assert_eq!(s.view.header, Header::Scrolls);
+    assert_eq!(s.view.header, Header::Stays);
     assert_eq!(s.view.lists, Lists::Page);
 }
 

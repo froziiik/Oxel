@@ -748,10 +748,10 @@ message_command = "evil-array"
     #[test]
     fn view_scrolling_settings_export_and_import() {
         let res = export_toml(
-            "[view]\nheader = \"stays\"\nlists = \"box\"\nwidth = \"wide\"\nanimate_images = false\npreload_lists = false\n",
+            "[view]\nheader = \"scrolls\"\nlists = \"box\"\nwidth = \"wide\"\nanimate_images = false\npreload_lists = false\n",
         )
         .unwrap();
-        assert!(res.toml.contains("header = \"stays\""), "{}", res.toml);
+        assert!(res.toml.contains("header = \"scrolls\""), "{}", res.toml);
         assert!(res.toml.contains("lists = \"box\""), "{}", res.toml);
         assert!(res.toml.contains("width = \"wide\""), "{}", res.toml);
         assert!(res.toml.contains("animate_images = false"), "{}", res.toml);

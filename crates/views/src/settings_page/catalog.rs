@@ -255,7 +255,7 @@ pub const CATALOG: &[SettingMeta] = &[
         help: "Scroll the header and repository tabs away as you read, or keep them visible.",
         key: &["view", "header"],
         file_key: "view.header",
-        default_text: "Scrolls away",
+        default_text: "Always visible",
         is_changed: |s| s.view.header != Settings::default().view.header,
     },
     SettingMeta {
