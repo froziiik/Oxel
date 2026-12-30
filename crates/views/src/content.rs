@@ -1,6 +1,11 @@
 //! Draws GitHub's rendered HTML: comments, descriptions, READMEs.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
 
 use gpui_kit::{prelude::*, *};
 use render::{
@@ -382,6 +387,13 @@ impl<'a> Draw<'a> {
     pub fn texts(mut self, block: &Block, cx: &App) -> Vec<(u64, SharedString)> {
         self.read = Some(vec![]);
         self.block(block, None, cx);
+        self.read.unwrap_or_default()
+    }
+
+    /// The text of a single list item as it would be drawn, with its place in the reading order.
+    pub fn list_item_texts(mut self, item: &render::html::ListItem, cx: &App) -> Vec<(u64, SharedString)> {
+        self.read = Some(vec![]);
+        self.blocks(&item.blocks, true, None, cx);
         self.read.unwrap_or_default()
     }
 
@@ -792,6 +804,52 @@ impl<'a> Draw<'a> {
         // Nothing to measure with means nobody will see it.
         let Some(window) = window else { return vec![0.; count] };
         let look = cx.look();
+        let cache_key = {
+            let mut h = DefaultHasher::new();
+            count.hash(&mut h);
+            self.width.to_bits().hash(&mut h);
+            f32::from(look.text_size).to_bits().hash(&mut h);
+            self.scale.to_bits().hash(&mut h);
+            look.ui_font.hash(&mut h);
+            look.code_font.hash(&mut h);
+            rows.len().hash(&mut h);
+            for row in rows {
+                row.len().hash(&mut h);
+                for cell in row {
+                    cell.header.hash(&mut h);
+                    cell.blocks.len().hash(&mut h);
+                    for block in &cell.blocks {
+                        if let Block::Para { text, .. } = block {
+                            text.len().hash(&mut h);
+                            for part in text {
+                                match part {
+                                    Inline::Text(span) => {
+                                        0u8.hash(&mut h);
+                                        span.text.hash(&mut h);
+                                        span.style.code.hash(&mut h);
+                                        span.style.bold.hash(&mut h);
+                                    }
+                                    Inline::Image(img) => {
+                                        1u8.hash(&mut h);
+                                        img.width.map(f32::to_bits).hash(&mut h);
+                                    }
+                                    Inline::Break => 2u8.hash(&mut h),
+                                }
+                            }
+                        } else {
+                            3u8.hash(&mut h);
+                        }
+                    }
+                }
+            }
+            h.finish()
+        };
+        thread_local! {
+            static COLUMN_WIDTHS: RefCell<HashMap<u64, Vec<f32>>> = RefCell::new(HashMap::new());
+        }
+        if let Some(cached) = COLUMN_WIDTHS.with_borrow(|cache| cache.get(&cache_key).cloned()) {
+            return cached;
+        }
         let measure = |span: &Span, header: bool| {
             let family = if span.style.code { look.code_font.clone() } else { look.ui_font.clone() };
             let mut font = font(family);
@@ -830,20 +888,26 @@ impl<'a> Draw<'a> {
         };
         let mut widths: Vec<f32> =
             (0..count).map(|c| rows.iter().filter_map(|r| r.get(c)).map(cell_width).fold(44., f32::max)).collect();
-        if widths.iter().sum::<f32>() <= self.width {
-            return widths;
-        }
-        let (mut left, mut open) = (self.width, (0..count).collect::<Vec<_>>());
-        loop {
-            let share = (left / open.len().max(1) as f32).max(44.);
-            let (fits, wide): (Vec<usize>, Vec<usize>) = open.iter().partition(|&&c| widths[c] <= share);
-            if fits.is_empty() {
-                wide.into_iter().for_each(|c| widths[c] = share);
-                return widths;
+        if widths.iter().sum::<f32>() > self.width {
+            let (mut left, mut open) = (self.width, (0..count).collect::<Vec<_>>());
+            loop {
+                let share = (left / open.len().max(1) as f32).max(44.);
+                let (fits, wide): (Vec<usize>, Vec<usize>) = open.iter().partition(|&&c| widths[c] <= share);
+                if fits.is_empty() {
+                    wide.into_iter().for_each(|c| widths[c] = share);
+                    break;
+                }
+                left -= fits.iter().map(|&c| widths[c]).sum::<f32>();
+                open = wide;
             }
-            left -= fits.iter().map(|&c| widths[c]).sum::<f32>();
-            open = wide;
         }
+        COLUMN_WIDTHS.with_borrow_mut(|cache| {
+            if cache.len() >= 128 {
+                cache.clear();
+            }
+            cache.insert(cache_key, widths.clone());
+        });
+        widths
     }
 
     fn table(&mut self, rows: &[Vec<Cell>], window: Option<&Window>, cx: &App) -> AnyElement {
@@ -888,6 +952,50 @@ impl<'a> Draw<'a> {
             .into_any_element()
     }
 
+    fn list_item_row(
+        &mut self,
+        start: Option<u32>,
+        list: usize,
+        i: usize,
+        item: &render::html::ListItem,
+        window: Option<&Window>,
+        cx: &App,
+    ) -> AnyElement {
+        let index = self.boxes;
+        let mark = match (item.task, start) {
+            (Some(done), _) => self.task_box(done, cx),
+            (None, Some(start)) => div().child(format!("{}.", u64::from(start) + i as u64)).into_any_element(),
+            (None, None) => div().child("•").into_any_element(),
+        };
+        let content = self.blocks(&item.blocks, true, window, cx);
+        let row = div()
+            .flex()
+            .w_full()
+            .child(div().w(px(28. * self.scale)).flex_none().pr(px(8.)).flex().justify_end().child(mark))
+            .child(div().flex_1().min_w_0().children(content));
+        match self.tick.clone().filter(|_| item.task.is_some()) {
+            Some(tick) => self.movable(row, DraggedTask { doc: self.doc, list, index }, tick, cx).into_any_element(),
+            None => row.into_any_element(),
+        }
+    }
+
+    /// Draws one top-level item of a `Block::List` as its own virtual list row.
+    pub fn list_item(
+        &mut self,
+        start: Option<u32>,
+        i: usize,
+        item: &render::html::ListItem,
+        window: Option<&Window>,
+        cx: &App,
+    ) -> AnyElement {
+        let list = self.boxes;
+        let drawn = self.list_item_row(start, list, i, item, window, cx);
+        if self.scale == 1. {
+            return drawn;
+        }
+        div().w_full().min_w_0().text_size(cx.look().text_size * self.scale).child(drawn).into_any_element()
+    }
+
     fn list(
         &mut self,
         start: Option<u32>,
@@ -896,30 +1004,8 @@ impl<'a> Draw<'a> {
         cx: &App,
     ) -> AnyElement {
         let list = self.boxes;
-        let items: Vec<_> = items
-            .iter()
-            .enumerate()
-            .map(|(i, item)| {
-                let index = self.boxes;
-                let mark = match (item.task, start) {
-                    (Some(done), _) => self.task_box(done, cx),
-                    (None, Some(start)) => div().child(format!("{}.", u64::from(start) + i as u64)).into_any_element(),
-                    (None, None) => div().child("•").into_any_element(),
-                };
-                let content = self.blocks(&item.blocks, true, window, cx);
-                let row = div()
-                    .flex()
-                    .w_full()
-                    .child(div().w(px(28. * self.scale)).flex_none().pr(px(8.)).flex().justify_end().child(mark))
-                    .child(div().flex_1().min_w_0().children(content));
-                match self.tick.clone().filter(|_| item.task.is_some()) {
-                    Some(tick) => {
-                        self.movable(row, DraggedTask { doc: self.doc, list, index }, tick, cx).into_any_element()
-                    }
-                    None => row.into_any_element(),
-                }
-            })
-            .collect();
+        let items: Vec<_> =
+            items.iter().enumerate().map(|(i, item)| self.list_item_row(start, list, i, item, window, cx)).collect();
         div().flex().flex_col().gap(px(4.)).w_full().children(items).into_any_element()
     }
 
