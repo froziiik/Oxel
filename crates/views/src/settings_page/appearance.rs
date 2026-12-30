@@ -394,6 +394,14 @@ impl Appearance {
                 segmented(&["profile", "readme"], s.profile.readme, README_DISPLAYS, cx),
                 cx,
             ),
+            "profile.show_graph" => toggle_row(
+                "Show contribution graph",
+                "Show the contribution graph and activity timeline on profiles.",
+                &["profile", "show_graph"],
+                s.profile.show_graph,
+                false,
+                cx,
+            ),
             _ => return None,
         })
     }
@@ -486,7 +494,7 @@ impl Render for Appearance {
         let sizes =
             group("Text and spacing", cx).children(size_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let profile_keys = ["theme.graph", "profile.readme"];
+        let profile_keys = ["theme.graph", "profile.show_graph", "profile.readme"];
         let profiles =
             group("Profiles", cx).children(profile_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 

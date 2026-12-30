@@ -28,6 +28,7 @@ pub const TEMPLATE: &str = "\
 # graph = \"github\" # the contribution graph on profiles as \"github\" or \"gitlab\" draws it
 # [profile]
 # readme = \"show\" # \"show\", \"collapsed\" or \"hide\"
+# show_graph = true
 # [merge]
 # method = \"last\" # last, merge, squash or rebase
 # [tabs]
@@ -178,7 +179,7 @@ cfg_enum! {
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
     #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
-    #[derive(Default, Eq)] Profile { readme: ReadmeDisplay }
+    #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool }
     #[derive(Eq)] View { loading: Loading, load_on_point: bool, link_addresses: bool, header: Header, lists: Lists }
     #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8 }
     #[derive(Eq)] Theme { mode: Mode, light: String, dark: String, accent: String, accent_links: bool, graph: Graph }
@@ -201,6 +202,7 @@ cfg_struct! {
 }
 defaults!(
     Theme => Self { mode: Mode::System, light: "light".into(), dark: "dark".into(), accent: "default".into(), accent_links: false, graph: Graph::Github },
+    Profile => Self { readme: ReadmeDisplay::Show, show_graph: true },
     Diff => Self { view: DiffView::Unified, tab_width: 4, hide_whitespace: false, context: 3 },
     Tabs => Self { restore: Restore::All, first: Start::Inbox, first_opens: FirstOpens::Here, swipe: true, double_click_pin: true, thread_title: ThreadTitle::Title, new: Start::Home },
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
@@ -393,7 +395,8 @@ impl Settings {
                     "accent_links" => c.bool(&mut s.theme.accent_links, "theme.accent_links", v, sp),
                     "graph" => c.en(&mut s.theme.graph, "theme.graph", v, sp, "\"github\" or \"gitlab\"", GRAPHS)),
                 "profile" => walk!(c, "profile", item, sp, |c, k, v, sp|
-                    "readme" => c.en(&mut s.profile.readme, "profile.readme", v, sp, "\"show\", \"collapsed\" or \"hide\"", README_DISPLAYS)),
+                    "readme" => c.en(&mut s.profile.readme, "profile.readme", v, sp, "\"show\", \"collapsed\" or \"hide\"", README_DISPLAYS),
+                    "show_graph" => c.bool(&mut s.profile.show_graph, "profile.show_graph", v, sp)),
                 "merge" => walk!(c,"merge",item,sp,|c,k,v,sp|
                     "method" => c.en(&mut s.merge.method,"merge.method",v,sp,"last, merge, squash or rebase",&[("last",MergeMethod::Last),("merge",MergeMethod::Merge),("rebase",MergeMethod::Rebase),("squash",MergeMethod::Squash)])),
                 "diff" => walk!(c, "diff", item, sp, |c, k, v, sp|

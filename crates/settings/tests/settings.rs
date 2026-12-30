@@ -1084,3 +1084,14 @@ fn profile_readme_parses_show_collapsed_and_hide() {
     assert_eq!(problems.len(), 1);
     assert_eq!(s.profile.readme, ReadmeDisplay::Show);
 }
+
+#[test]
+fn profile_show_graph_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.profile.show_graph);
+    let (s, problems) = Settings::parse("[profile]\nshow_graph = false");
+    assert!(problems.is_empty());
+    assert!(!s.profile.show_graph);
+    let (s, problems) = Settings::parse("[profile]\nshow_graph = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.profile.show_graph);
+}

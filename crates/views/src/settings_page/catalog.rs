@@ -349,6 +349,16 @@ pub const CATALOG: &[SettingMeta] = &[
         default_text: "Show",
         is_changed: |s| s.profile.readme != Settings::default().profile.readme,
     },
+    SettingMeta {
+        section: AppSettings::Appearance,
+        heading: "Profiles",
+        title: "Show contribution graph",
+        help: "Show the contribution graph and activity timeline on profiles.",
+        key: &["profile", "show_graph"],
+        file_key: "profile.show_graph",
+        default_text: "On",
+        is_changed: |s| s.profile.show_graph != Settings::default().profile.show_graph,
+    },
     // Shortcuts
     SettingMeta {
         section: AppSettings::Shortcuts,

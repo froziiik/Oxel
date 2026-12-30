@@ -187,16 +187,21 @@ impl ProfilePage {
         })
         .detach();
         cx.subscribe(&hub, |this, _, _: &crate::SettingsChanged, cx| {
-            let mode = crate::hub(cx).read(cx).settings.profile.readme;
-            if mode != settings::ReadmeDisplay::Collapsed {
+            let profile = crate::hub(cx).read(cx).settings.profile.clone();
+            if profile.readme != settings::ReadmeDisplay::Collapsed {
                 this.readme_expanded = false;
             }
             if this.tab == ProfileTab::Overview {
-                if mode == settings::ReadmeDisplay::Hide {
+                if profile.readme == settings::ReadmeDisplay::Hide {
                     this.readme.clear();
                 } else if this.readme.is_empty() {
                     this.ask_readme(FRESH, cx);
                     this.reload_readme(cx);
+                }
+                if profile.show_graph && !this.is_org() && this.calendar_data.is_none() {
+                    this.ask_graph(FRESH, cx);
+                    this.reload(cx);
+                    return;
                 }
             }
             this.arrange(cx);
@@ -324,6 +329,19 @@ impl ProfilePage {
         }
     }
 
+    fn ask_graph(&mut self, max_age: u64, cx: &App) {
+        if !hub(cx).read(cx).settings.profile.show_graph {
+            return;
+        }
+        let login = self.login.clone();
+        self.want(wants::calendar(&login, self.year, self.org_id()), max_age, cx);
+        if self.organization.is_some() {
+            // Which organizations there are to choose from.
+            self.want(wants::calendar(&login, self.year, None), max_age, cx);
+        }
+        self.ask_activity(max_age == 0, cx);
+    }
+
     fn ask(&mut self, max_age: u64, cx: &App) {
         let login = self.login.clone();
         self.want(wants::profile(&login), max_age, cx);
@@ -332,12 +350,7 @@ impl ProfilePage {
             let org = self.profile.as_ref().map(Profile::is_org);
             self.ask_readme(max_age, cx);
             if org != Some(true) {
-                self.want(wants::calendar(&login, self.year, self.org_id()), max_age, cx);
-                if self.organization.is_some() {
-                    // Which organizations there are to choose from.
-                    self.want(wants::calendar(&login, self.year, None), max_age, cx);
-                }
-                self.ask_activity(max_age == 0, cx);
+                self.ask_graph(max_age, cx);
             }
         }
         if self.tab == ProfileTab::Stars {
@@ -467,7 +480,7 @@ impl ProfilePage {
             }
             if profile.is_org() {
                 rows.push(Row::ReposHead);
-            } else {
+            } else if hub(cx).read(cx).settings.profile.show_graph {
                 rows.push(Row::Calendar);
                 if self.selected_day.is_some() {
                     rows.extend(self.activity_rows(Period::Day));
@@ -1412,6 +1425,30 @@ mod tests {
         assert!(
             !github.requests().iter().any(|r| r.path.contains("/readme")),
             "expected no profile README request when profile.readme = hide"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn profile_contribution_graph_can_be_hidden(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let github = testing::demo(dir.path(), cx);
+        let (view, vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(vcx, "calendar loaded", |vcx| view.read_with(vcx, |p, _| p.rows.contains(&Row::Calendar)));
+
+        vcx.update(|_, cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "show_graph"], false, cx)));
+        vcx.run_until_parked();
+        assert!(!view.read_with(vcx, |p, _| p.rows.contains(&Row::Calendar)));
+        assert!(!view.read_with(vcx, |p, _| p.rows.iter().any(|r| matches!(r, Row::Activity { .. }))));
+
+        github.clear_requests();
+        let (hidden_view, hidden_vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(hidden_vcx, "profile loaded", |vcx| hidden_view.read_with(vcx, |p, _| p.profile.is_some()));
+        assert!(!hidden_view.read_with(hidden_vcx, |p, _| p.rows.contains(&Row::Calendar)));
+        assert!(
+            !github.requests().iter().any(|r| r.body.contains("Calendar") || r.body.contains("Activity")),
+            "expected no calendar/activity requests when profile.show_graph = false"
         );
     }
 }
