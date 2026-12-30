@@ -159,9 +159,10 @@ For the tools: `OXEL_POWER_SAVE=1` (or the file `/tmp/oxel-power-save`) makes `c
 `.github/workflows/ci.yml` runs on GitHub's standard runners, which are free for public repositories:
 
 - A push to `main` runs everything, once for all of its commits. A newer push stops the run before it. Changes to Markdown, `docs/` and `site/` alone don't count.
-- A version tag such as `v1.2.3` runs everything, then makes a draft of the release.
+- A version tag such as `v1.2.3` runs everything, then makes a draft of the release. If a `v*` tag and a `main` push point to the same commit, the tag run wins (a `gate` job skips or cancels the duplicate `main` run) and later pushes don't cancel a tag run. Push `main` and the tag together so `main` skips cleanly instead of getting cancelled (a cancelled `main` push turns the README CI badge red until the next push).
 - A pull request that is ready for review runs format, clippy and tests on Linux, plus library, binary and selected Git integration tests on Windows. Changes to Markdown and `docs/` alone don't.
-- By hand, with a choice of Mac, Linux and Windows.
+- By hand, with a choice of Mac, Linux and Windows. Manual runs use their own concurrency group so they don't cancel a push to `main`.
+- The Mac job serializes non-tag runs (`CI-macos-15`, `cancel-in-progress: false`) so concurrent runs don't compete for GitHub's `macos-15` arm64 runner capacity, while `v*` tags use their own group so a pending release build is never evicted.
 
 Manual runs upload packages for the selected systems and never create a release. The Mac job checks the native
 build for speed, then combines it with an Intel build for an ad hoc signed universal DMG. The Windows job uses

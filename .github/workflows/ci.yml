@@ -33,8 +33,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep v* tag runs from being cancelled, and isolate manual dispatches so they
+  # never cancel an in-progress push to main.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch'
+      && format('dispatch-{0}', github.run_id)
+      || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -42,8 +47,47 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # Let a v* tag win over a main push for the same commit regardless of push order.
+  # Never checks out code and skips on pull_request so actions: write stays off forks.
+  gate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            ids=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f head_sha="$GITHUB_SHA" -f event=push -f branch=main \
+              --jq '.workflow_runs[] | select(.status != "completed") | .id') || ids=""
+            for id in $ids; do
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+            done
+            exit 0
+          fi
+          gh auth setup-git
+          if git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" 'refs/tags/v*' \
+            | awk -v sha="$GITHUB_SHA" '$1 == sha { found = 1 } END { exit !found }'; then
+            echo "A v* tag already points to $GITHUB_SHA; letting the tag run build and draft."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   check:
-    if: github.event_name == 'push' || inputs.linux || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    needs: [gate]
+    if: >-
+      ${{ !cancelled()
+        && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true'))
+        && (github.event_name == 'push' || inputs.linux || (github.event_name == 'pull_request' && !github.event.pull_request.draft)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -122,7 +166,19 @@ jobs:
           retention-days: 7
 
   mac:
-    if: github.event_name == 'push' || inputs.mac
+    needs: [gate]
+    if: >-
+      ${{ !cancelled()
+        && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true'))
+        && (github.event_name == 'push' || inputs.mac) }}
+    concurrency:
+      # Serialize non-tag macos-15 arm64 jobs to avoid runner capacity timeouts,
+      # while giving v* tags their own group so a pending tag build is never evicted.
+      group: >-
+        ${{ startsWith(github.ref, 'refs/tags/v')
+          && format('{0}-macos-15-tag-{1}', github.workflow, github.run_id)
+          || format('{0}-macos-15', github.workflow) }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 180
     defaults:
@@ -218,7 +274,11 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: github.event_name == 'push' || inputs.windows || (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    needs: [gate]
+    if: >-
+      ${{ !cancelled()
+        && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true'))
+        && (github.event_name == 'push' || inputs.windows || (github.event_name == 'pull_request' && !github.event.pull_request.draft)) }}
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
