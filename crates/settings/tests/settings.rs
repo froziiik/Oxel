@@ -1058,3 +1058,14 @@ context = 3 # lines
     assert!(reloaded.diff.hide_whitespace);
     assert_eq!(reloaded.diff.context, 7);
 }
+
+#[test]
+fn link_addresses_show_unless_turned_off() {
+    assert!(Settings::parse("").0.view.link_addresses);
+    let (s, problems) = Settings::parse("[view]\nlink_addresses = false");
+    assert!(problems.is_empty());
+    assert!(!s.view.link_addresses);
+    let (s, problems) = Settings::parse("[view]\nlink_addresses = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.view.link_addresses);
+}

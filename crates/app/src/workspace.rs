@@ -694,11 +694,14 @@ impl Workspace {
             }
         }
 
-        cx.subscribe_in(&hub, window, |this, _, event: &views::LinkPreview, window, cx| {
+        cx.subscribe_in(&hub, window, |this, hub, event: &views::LinkPreview, window, cx| {
             if event.window != window.window_handle().window_id() {
                 return;
             }
             if event.hovered {
+                if !hub.read(cx).settings.view.link_addresses {
+                    return;
+                }
                 this.link_preview = Some(event.url.chars().take(512).collect::<String>().into());
             } else if this.link_preview.as_deref().is_some_and(|current| event.url.starts_with(current)) {
                 this.link_preview = None;
@@ -800,6 +803,9 @@ impl Workspace {
             let settings = hub.read(cx).settings.clone();
             ui::theme::apply(crate::look(&settings, cx), window.appearance(), cx);
             this.follow_first(true, window, cx);
+            if !settings.view.link_addresses {
+                this.link_preview = None;
+            }
             window.refresh();
             cx.notify();
         })
@@ -3313,6 +3319,34 @@ mod tests {
                 assert!(window.is_action_available(&ReopenTab, cx));
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn link_addresses_can_be_turned_off(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let window = with_tabs(cx, dir.path(), &[]);
+        let point = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    let window = window.window_handle().window_id();
+                    let url = "https://github.com/acme/rocket".into();
+                    hub(cx).clone().update(cx, |_, cx| cx.emit(views::LinkPreview { window, url, hovered: true }));
+                })
+                .unwrap();
+            cx.run_until_parked();
+            window.update(cx, |this, _, _| this.link_preview.is_some()).unwrap()
+        };
+        assert!(point(cx));
+        cx.update(|cx| {
+            hub(cx).clone().update(cx, |h, cx| {
+                h.settings.view.link_addresses = false;
+                cx.emit(SettingsChanged);
+            });
+        });
+        cx.run_until_parked();
+        // The one on screen goes, and no new one comes.
+        assert!(window.update(cx, |this, _, _| this.link_preview.is_none()).unwrap());
+        assert!(!point(cx));
     }
 
     #[gpui_kit::test]

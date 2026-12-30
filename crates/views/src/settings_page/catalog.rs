@@ -150,6 +150,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::General,
+        heading: "Links",
+        title: "Show link addresses",
+        help: "Show where a link leads at the bottom of the window while you point at it.",
+        key: &["view", "link_addresses"],
+        file_key: "view.link_addresses",
+        default_text: "On",
+        is_changed: |s| s.view.link_addresses != Settings::default().view.link_addresses,
+    },
+    SettingMeta {
+        section: AppSettings::General,
         heading: "Scrolling",
         title: "Header",
         help: "Scroll the header and repository tabs away as you read, or keep them visible.",

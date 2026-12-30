@@ -185,6 +185,17 @@ impl General {
         )
     }
 
+    fn link_addresses_row(&self, on: bool, cx: &App) -> Div {
+        toggle_row(
+            "Show link addresses",
+            "Show where a link leads at the bottom of the window while you point at it.",
+            &["view", "link_addresses"],
+            on,
+            false,
+            cx,
+        )
+    }
+
     fn header_scroll_row(&self, header: settings::Header, cx: &App) -> Div {
         use settings::Header;
         setting_row(
@@ -275,6 +286,7 @@ impl General {
             "tabs.double_click_pin" => self.double_click_pin_row(s.tabs.double_click_pin, cx),
             "view.loading" => self.loading_row(s.view.loading, cx),
             "view.load_on_point" => self.load_on_point_row(s.view.load_on_point, cx),
+            "view.link_addresses" => self.link_addresses_row(s.view.link_addresses, cx),
             "view.header" => self.header_scroll_row(s.view.header, cx),
             "view.lists" => self.lists_scroll_row(s.view.lists, cx),
             "offline.ask" => self.offline_row(s.offline.ask, cx),
@@ -413,6 +425,7 @@ impl Render for General {
         let loading = group("Loading", cx)
             .child(self.loading_row(s.view.loading, cx))
             .child(self.load_on_point_row(s.view.load_on_point, cx));
+        let links = group("Links", cx).child(self.link_addresses_row(s.view.link_addresses, cx));
         let scrolling = group("Scrolling", cx)
             .child(self.header_scroll_row(s.view.header, cx))
             .child(self.lists_scroll_row(s.view.lists, cx));
@@ -425,6 +438,7 @@ impl Render for General {
                 .child(swipe)
                 .child(double_click_pin),
             loading,
+            links,
             scrolling,
             group("History", cx).child(self.history_row(s.history.record, cx)),
             offline,
