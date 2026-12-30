@@ -14,6 +14,7 @@ pub mod paths;
 mod preview;
 pub mod reshape;
 pub mod stl;
+pub mod svg;
 pub mod swatch;
 pub mod tabs;
 pub mod tasks;

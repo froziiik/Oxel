@@ -14,7 +14,7 @@ use store::Change;
 
 use crate::{
     Engine, Inner,
-    images::{fonts, save},
+    images::{font_resolver, fonts, save},
 };
 
 /// The longest one drawing may take.
@@ -255,6 +255,7 @@ fn pixels(svg: &str, below: f32) -> Result<Done, String> {
     let options = usvg::Options {
         fontdb: fonts(),
         font_family: "Arial".into(),
+        font_resolver: font_resolver(),
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
             resolve_string: Box::new(|_, _| None),

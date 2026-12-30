@@ -401,7 +401,7 @@ Methods of `Repo`, one file per subject. Most have no `//!` line, so:
 
 Pure functions without GPUI: `html.rs` (GitHub's HTML to `Block` and `Inline`), `links.rs` (links to files beside a document), `diff.rs` (diffs, changed words), `tabs.rs` (tab column stops and copy mapping), `reshape.rs` (without whitespace, more
 lines around), `compare.rs` (two versions of a document or table), `paths.rs` (CODEOWNERS, `.gitattributes`), `preview.rs` (Markdown before GitHub's answer),
-`tasks.rs`, `math.rs`, `mermaid.rs`, `map.rs`, `stl.rs`, `swatch.rs`, `junit.rs`, `archive.rs`, and `files/` for CSV, notebooks, fonts, fields of data files, archives and bytes.
+`tasks.rs`, `math.rs`, `mermaid.rs`, `map.rs`, `stl.rs`, `svg.rs`, `swatch.rs`, `junit.rs`, `archive.rs`, and `files/` for CSV, notebooks, fonts, fields of data files, archives and bytes.
 
 ### `ui`
 

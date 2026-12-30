@@ -140,11 +140,11 @@ impl Picture {
 
 /// Where the pixels of a drawing go.
 fn drawn(file: &Path) -> PathBuf {
-    file.with_extension("svg.png")
+    file.with_extension("svg2.png")
 }
 
 fn is_svg(bytes: &[u8]) -> bool {
-    let head = &bytes[..bytes.len().min(1024)];
+    let head = &bytes[..bytes.len().min(4096)];
     head.windows(4).any(|w| w == b"<svg")
 }
 
@@ -154,11 +154,34 @@ pub(crate) fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
     let fonts = FONTS.get_or_init(|| {
         let mut fonts = resvg::usvg::fontdb::Database::new();
         if cfg!(target_os = "macos") {
-            // What badges ask for, and what stands in for the rest.
-            for name in ["Verdana", "Verdana Bold", "Arial", "Arial Bold", "Arial Italic", "Arial Unicode"] {
+            // What badges and GitHub stats cards ask for, plus generic serif/monospace fallbacks.
+            for name in [
+                "Verdana",
+                "Verdana Bold",
+                "Verdana Italic",
+                "Verdana Bold Italic",
+                "Arial",
+                "Arial Bold",
+                "Arial Italic",
+                "Arial Bold Italic",
+                "Arial Unicode",
+                "Times New Roman",
+                "Times New Roman Bold",
+                "Times New Roman Italic",
+                "Times New Roman Bold Italic",
+                "Courier New",
+                "Courier New Bold",
+                "Courier New Italic",
+                "Courier New Bold Italic",
+            ] {
                 let _ = fonts.load_font_file(format!("/System/Library/Fonts/Supplemental/{name}.ttf"));
             }
+            let _ = fonts.load_font_file("/System/Library/Fonts/HelveticaNeue.ttc");
             fonts.set_sans_serif_family("Arial");
+            fonts.set_serif_family("Times New Roman");
+            fonts.set_monospace_family("Courier New");
+            fonts.set_cursive_family("Arial");
+            fonts.set_fantasy_family("Arial");
         } else {
             fonts.load_system_fonts();
         }
@@ -167,17 +190,77 @@ pub(crate) fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
     fonts.clone()
 }
 
+/// Resolves case-insensitive generic font names (like `Sans-Serif`) and system UI aliases,
+/// falling back to the loaded sans-serif/serif/monospace families so `<text>` never vanishes.
+pub(crate) fn font_resolver() -> resvg::usvg::FontResolver<'static> {
+    use resvg::usvg::{FontFamily, FontResolver, FontStretch, FontStyle, fontdb};
+    FontResolver {
+        select_font: Box::new(|font, db| {
+            let mut families = Vec::with_capacity(font.families().len() + 4);
+            for family in font.families() {
+                match family {
+                    FontFamily::Serif => families.push(fontdb::Family::Serif),
+                    FontFamily::SansSerif => families.push(fontdb::Family::SansSerif),
+                    FontFamily::Cursive => families.push(fontdb::Family::Cursive),
+                    FontFamily::Fantasy => families.push(fontdb::Family::Fantasy),
+                    FontFamily::Monospace => families.push(fontdb::Family::Monospace),
+                    FontFamily::Named(name) => {
+                        families.push(fontdb::Family::Name(name));
+                        match name.trim().to_ascii_lowercase().as_str() {
+                            "sans-serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" => {
+                                families.push(fontdb::Family::SansSerif);
+                            }
+                            "serif" | "ui-serif" => families.push(fontdb::Family::Serif),
+                            "monospace" | "ui-monospace" | "sfmono-regular" | "sf mono" | "fira code"
+                            | "jetbrains mono" | "consolas" | "menlo" | "monaco" | "dejavu sans mono"
+                            | "liberation mono" | "courier" => families.push(fontdb::Family::Monospace),
+                            "cursive" => families.push(fontdb::Family::Cursive),
+                            "fantasy" => families.push(fontdb::Family::Fantasy),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            families.push(fontdb::Family::SansSerif);
+            families.push(fontdb::Family::Serif);
+            families.push(fontdb::Family::Monospace);
+
+            let stretch = match font.stretch() {
+                FontStretch::UltraCondensed => fontdb::Stretch::UltraCondensed,
+                FontStretch::ExtraCondensed => fontdb::Stretch::ExtraCondensed,
+                FontStretch::Condensed => fontdb::Stretch::Condensed,
+                FontStretch::SemiCondensed => fontdb::Stretch::SemiCondensed,
+                FontStretch::Normal => fontdb::Stretch::Normal,
+                FontStretch::SemiExpanded => fontdb::Stretch::SemiExpanded,
+                FontStretch::Expanded => fontdb::Stretch::Expanded,
+                FontStretch::ExtraExpanded => fontdb::Stretch::ExtraExpanded,
+                FontStretch::UltraExpanded => fontdb::Stretch::UltraExpanded,
+            };
+            let style = match font.style() {
+                FontStyle::Normal => fontdb::Style::Normal,
+                FontStyle::Italic => fontdb::Style::Italic,
+                FontStyle::Oblique => fontdb::Style::Oblique,
+            };
+            let query = fontdb::Query { families: &families, weight: fontdb::Weight(font.weight()), stretch, style };
+            db.query(&query).or_else(|| db.faces().next().map(|f| f.id))
+        }),
+        select_fallback: FontResolver::default_fallback_selector(),
+    }
+}
+
 /// Turns an SVG into a PNG. GPUI can draw SVG too, but loads every font on the Mac for it.
 pub fn draw(svg: &[u8]) -> Option<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
+    let prepared = render::svg::prepare(svg);
     let options = usvg::Options {
         fontdb: fonts(),
         font_family: "Arial".into(),
+        font_resolver: font_resolver(),
         // A drawing must not pull in files from this computer.
         image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..Default::default() },
         ..Default::default()
     };
-    let tree = usvg::Tree::from_data(svg, &options).ok()?;
+    let tree = usvg::Tree::from_data(&prepared, &options).ok()?;
     let size = tree.size();
     let (width, height) = ((size.width() * SCALE).ceil(), (size.height() * SCALE).ceil());
     if !(1. ..=MAX_SIDE).contains(&width) || !(1. ..=MAX_SIDE).contains(&height) {
@@ -325,6 +408,7 @@ impl Inner {
                     if is_picture(&bytes) {
                         save(&file, &bytes).ok()
                     } else if is_svg(&bytes) {
+                        let _ = std::fs::remove_file(file.with_extension("svg.png"));
                         save(&drawn(&file), &draw(&bytes)?).ok()
                     } else {
                         None
@@ -387,6 +471,68 @@ mod tests {
         assert_eq!(Picture::saved(&file).unwrap().size, Some((90., 20.)));
         let huge = br#"<svg xmlns="http://www.w3.org/2000/svg" width="90000" height="90000"/>"#;
         assert!(draw(huge).is_none());
+    }
+
+    fn count_color(png: &[u8], r: u8, g: u8, b: u8) -> usize {
+        let picture = resvg::tiny_skia::Pixmap::decode_png(png).unwrap();
+        picture
+            .pixels()
+            .iter()
+            .filter(|p| {
+                p.alpha() > 150
+                    && p.red().abs_diff(r) <= 30
+                    && p.green().abs_diff(g) <= 30
+                    && p.blue().abs_diff(b) <= 30
+            })
+            .count()
+    }
+
+    #[test]
+    fn stats_panels_with_custom_properties_and_capitalized_generics_render_text() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="340" height="200" viewBox="0 0 340 200">
+            <style>* { font-family: 'Segoe UI', Ubuntu, "Helvetica Neue", Sans-Serif }</style>
+            <g class="gpsc-root">
+                <rect x="1" y="1" rx="5" ry="5" height="99%" width="99%" fill="#1a1b27"/>
+                <text x="30" y="40" class="gpsc-item" style="--gpsc-i: 0; font-size: 22px; fill: #70a5fd;">Stats</text>
+                <text x="51" y="74" class="gpsc-item" style="--gpsc-i: 0; fill: #38bdae; font-size: 14px;">Total Stars:</text>
+                <text x="160" y="74" class="gpsc-item" style="--gpsc-i: 0; fill: #38bdae; font-size: 14px;">8</text>
+            </g>
+        </svg>"##;
+        let png = draw(svg).expect("renders stats card");
+        assert!(count_color(&png, 0x70, 0xa5, 0xfd) > 80, "title text must be visible in #70a5fd");
+        assert!(count_color(&png, 0x38, 0xbd, 0xae) > 80, "stat text must be visible in #38bdae");
+    }
+
+    #[test]
+    fn animated_stats_cards_and_smil_banners_render_visible_final_state() {
+        // Keyframe fade-in + stroke-dashoffset animation (github-readme-stats / streak-stats / activity-graph).
+        let animated = br##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120" viewBox="0 0 300 120">
+            <style>
+                @keyframes fadein { 0% { opacity: 0; } 100% { opacity: 1; } }
+                @keyframes dash { to { stroke-dashoffset: 0; } }
+                .row { opacity: 0; animation: fadein 0.3s ease-in-out forwards; }
+                .line { stroke: #fb8c00; stroke-width: 6; stroke-dasharray: 200; stroke-dashoffset: 200; animation: dash 1s forwards; }
+            </style>
+            <rect width="300" height="120" fill="#1a1b27"/>
+            <text x="20" y="40" class="row" fill="#70a5fd" font-family="'Segoe UI', Sans-Serif" font-size="20">Contributions</text>
+            <text x="20" y="72" fill="#38bdae" font-family="'Segoe UI', Sans-Serif" font-size="18" style="opacity: 0; animation: fadein 0.5s linear forwards 0.6s">2,534</text>
+            <line x1="20" y1="95" x2="220" y2="95" class="line"/>
+        </svg>"##;
+        let png = draw(animated).expect("renders animated card");
+        assert!(count_color(&png, 0x70, 0xa5, 0xfd) > 80, "class keyframe fade-in text must render");
+        assert!(count_color(&png, 0x38, 0xbd, 0xae) > 50, "inline keyframe fade-in text must render");
+        assert!(count_color(&png, 0xfb, 0x8c, 0x00) > 200, "stroke-dashoffset line must render");
+
+        // SMIL `<animate attributeName="d">` for typing-svg and waving headers.
+        let smil = br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="300" height="60" viewBox="0 0 300 60">
+            <rect width="300" height="60" fill="#1a1b27"/>
+            <path d="" fill="#bf91f3"><animate attributeName="d" values="M0 0L300 0L300 15L0 15Z;M0 0L300 0L300 20L0 20Z"/></path>
+            <path id="p0"><animate attributeName="d" values="m10,45 h0 ; m10,45 h280 ; m10,45 h0"/></path>
+            <text font-family="'Fira Code', monospace" fill="#36bcf7" font-size="18"><textPath xlink:href="#p0">Hello World</textPath></text>
+        </svg>"##;
+        let png = draw(smil).expect("renders SMIL SVG");
+        assert!(count_color(&png, 0xbf, 0x91, 0xf3) > 500, "SMIL animated path must render");
+        assert!(count_color(&png, 0x36, 0xbc, 0xf7) > 80, "SMIL animated textPath must render");
     }
 
     #[test]
