@@ -31,7 +31,8 @@ for f in $(find crates/views/src -name '*.rs' | sort); do echo "$f: $(grep -m1 '
 | Link destination preview | `leads_to` in `crates/views/src/bits.rs` emits a window-specific `LinkPreview`. The workspace shows it at the lower left |
 | Recording history | `history.record` in local settings, `crates/views/src/history.rs` for capture and the palette action, `crates/app/src/workspace.rs` for the recording generation of a tab |
 | The tabs in the title bar | `crates/app/src/workspace/tabs.rs`, their behavior in `crates/app/src/workspace.rs` |
-| The header with search and account menu | `crates/app/src/workspace/header.rs` |
+| The header with search | `crates/app/src/workspace/header.rs` |
+| The account menu | `crates/app/src/workspace/account_menu.rs` |
 | The menu that slides in from the left | `crates/app/src/workspace/menu.rs` |
 | The row "Code, Issues, Pull requests…" | `crates/views/src/nav.rs` |
 | What opens for an address or a link | `Route::from_url` in `crates/views/src/route.rs` |
@@ -225,7 +226,7 @@ The program. The package and the binary are called `oxel`.
 | `main.rs` | Startup, environment variables, where files go |
 | `workspace.rs` | The window: tabs, back and forward, which route opens which page |
 | `workspace/first.rs` | The first tab, which doesn't close |
-| `workspace/header.rs`, `menu.rs`, `tabs.rs`, `terminal.rs` | The bar, the side menu, the tabs, Copilot's program in the terminal |
+| `workspace/header.rs`, `account_menu.rs`, `menu.rs`, `tabs.rs`, `terminal.rs` | The bar, the menu behind the user's picture, the side menu, the tabs, Copilot's program in the terminal |
 | `keys.rs` | App shortcuts, VoiceOver, the keyboard shortcuts dialog and the menu bar |
 | `palette/` | Cmd-K. `mod.rs` keys, picking and drawing, `search.rs` the first letters (`>`, `@`, `#`, `/`, `:`, `!`, `$`, `?`) and the groups, `entries.rs` what is read once on opening, `find.rs` matching and marks, `uses.rs` results by use (setting `palette.<account>`), `repository.rs` files, branches and lines |
 | `alerts.rs`, `run_alerts.rs` | Mac alerts for the inbox and for workflow runs |

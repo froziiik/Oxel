@@ -1,5 +1,6 @@
 //! The window: tabs in the title bar, a header like github.com's, and the open page.
 
+mod account_menu;
 mod first;
 mod header;
 mod menu;

@@ -6,27 +6,27 @@ use sync::Health;
 use ui::{
     ActiveLook, Button, ButtonVariants, DropdownMenu, Octicon, Tooltip, WindowExt, color, emblem, menu_item, octicon,
 };
-use views::{How, ProfileTab, Route, avatar, hub, repos::setup::choose_folder};
+use views::{How, ProfileTab, Route, hub, repos::setup::choose_folder};
 
-use super::{AddAccount, NewTab, OpenSettings, ToggleMenu, Workspace};
+use super::{NewTab, ToggleMenu, Workspace};
 use crate::palette::CreateKind;
 
 fn refresh_time(place: &views::Place, account: u64, inbox: Option<u64>, page: Option<u64>) -> Option<u64> {
     if place.route == Route::Inbox { inbox } else { page.filter(|_| place.account == account) }
 }
 
-fn open(how: How, account: u64, route: Route, cx: &mut App) {
+pub(super) fn open(how: How, account: u64, route: Route, cx: &mut App) {
     hub(cx).clone().update(cx, |hub, cx| hub.open_as(how, account, route, cx));
 }
 
-fn set_scope(scope: Option<u64>, cx: &mut App) {
+pub(super) fn set_scope(scope: Option<u64>, cx: &mut App) {
     hub(cx).clone().update(cx, |hub, cx| {
         hub.scope = scope;
         cx.emit(store::Change::Accounts);
     });
 }
 
-fn confirm_sign_out(account: u64, login: &str, window: &mut Window, cx: &mut App) {
+pub(super) fn confirm_sign_out(account: u64, login: &str, window: &mut Window, cx: &mut App) {
     let title = format!("Sign out of {login}?");
     window.open_alert_dialog(cx, move |dialog, _, _| {
         dialog
@@ -243,85 +243,6 @@ impl Workspace {
             })
     }
 
-    fn account_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let hub_ref = hub(cx).read(cx);
-        let (scope, accounts, main) = (hub_ref.scope, hub_ref.accounts.clone(), hub_ref.main_account().cloned());
-        let picture = match &main {
-            Some(a) => avatar(a.id, &a.avatar_url, 32., cx),
-            None => div().size(px(32.)).into_any_element(),
-        };
-        let (account, login) = main.map(|a| (a.id, a.login)).unwrap_or_default();
-        let status = (!login.is_empty()).then(|| views::active_status(account, &login, cx)).flatten();
-        Button::new("account")
-            .accessibility_label(format!("Account: {login}"))
-            .ghost()
-            .size(px(32.))
-            .p_0()
-            .rounded(px(999.))
-            .child(picture)
-            .dropdown_menu(move |menu, _, _| {
-                let to = |label: &'static str, icon, tab| {
-                    let route = Route::Profile { login: login.clone(), tab };
-                    menu_item(label, icon).on_click(move |_, _, cx| open(How::Here, account, route.clone(), cx))
-                };
-                let status_login = login.clone();
-                let status_item = match &status {
-                    Some(st) => {
-                        let emoji = st.emoji();
-                        let msg = st.message.as_deref().map(str::trim).filter(|m| !m.is_empty());
-                        let text = match (!emoji.is_empty(), msg, st.indicates_limited_availability) {
-                            (true, Some(msg), _) => format!("{emoji} {msg}"),
-                            (true, None, true) => format!("{emoji} Busy"),
-                            (true, None, false) => emoji.clone(),
-                            (false, Some(msg), _) => msg.to_string(),
-                            (false, None, true) => "Busy".to_string(),
-                            (false, None, false) => "Set status".to_string(),
-                        };
-                        let icon = emoji.is_empty().then_some(Octicon::Smiley);
-                        menu_item(text, icon)
-                    }
-                    None => menu_item("Set status", Octicon::Smiley),
-                };
-                let status_item = status_item
-                    .on_click(move |_, window, cx| views::open_status_dialog(account, &status_login, window, cx));
-                let mut menu = menu
-                    .min_w(px(260.))
-                    .label(login.clone())
-                    .item(status_item)
-                    .separator()
-                    .item(to("Your profile", Octicon::Person, ProfileTab::Overview))
-                    .item(to("Your repositories", Octicon::Repo, ProfileTab::Repositories))
-                    .item(to("Your stars", Octicon::Star, ProfileTab::Stars))
-                    .item(
-                        menu_item("Local repositories", Octicon::DeviceDesktop)
-                            .on_click(|_, _, cx| open(How::Tab, 0, Route::Clones, cx)),
-                    )
-                    .separator()
-                    .item(menu_item("Settings", Octicon::Gear).action(Box::new(OpenSettings)))
-                    .separator();
-                if accounts.len() > 1 {
-                    let all = menu_item("All accounts", scope.is_none().then_some(Octicon::Check));
-                    menu = menu.label("Switch account").item(all.on_click(|_, _, cx| set_scope(None, cx)));
-                    for a in &accounts {
-                        let id = a.id;
-                        let item = menu_item(a.login.clone(), (scope == Some(id)).then_some(Octicon::Check));
-                        menu = menu.item(item.on_click(move |_, _, cx| set_scope(Some(id), cx)));
-                    }
-                }
-                menu = menu.item(menu_item("Add account…", Octicon::PersonAdd).action(Box::new(AddAccount)));
-                for a in &accounts {
-                    let (id, login) = (a.id, a.login.clone());
-                    let label =
-                        if accounts.len() > 1 { format!("Sign out of {login}…") } else { "Sign out…".into() };
-                    menu = menu.item(
-                        menu_item(label, Octicon::SignOut)
-                            .on_click(move |_, window, cx| confirm_sign_out(id, &login, window, cx)),
-                    );
-                }
-                menu
-            })
-    }
-
     pub(super) fn crash_bar(&self, cx: &Context<Self>) -> Div {
         div()
             .h(px(48.))
@@ -454,7 +375,7 @@ impl Workspace {
                 cx,
             ))
             .child(inbox)
-            .child(self.account_menu(cx))
+            .child(super::account_menu::account_menu(cx))
     }
 }
 

@@ -24,7 +24,7 @@ pub use completions::{EditorCompletion, set_editor_completions};
 pub use gpui_kit::{
     base::TestSupportExt,
     component::{
-        Disableable, Selectable, WindowExt,
+        Disableable, Selectable, Side, WindowExt,
         button::{ButtonVariant, ButtonVariants},
         checkbox::Checkbox,
         command::{Command, CommandGroup, CommandItem, CommandState},
