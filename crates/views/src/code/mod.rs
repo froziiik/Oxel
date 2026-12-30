@@ -415,6 +415,8 @@ pub struct CodePage {
     readme_blocks: Vec<Block>,
     /// `(store_key, path, body_hash)` of `readme_blocks`, to avoid re-parsing unchanged documents on unrelated page updates.
     readme_source: Option<(String, String, u64)>,
+    readme_mode: settings::ReadmeDisplay,
+    readme_expanded: bool,
     read_minutes: usize,
     /// README, license and the like of this folder, and which one shows.
     documents: Vec<documents::Document>,
@@ -531,6 +533,27 @@ impl CodePage {
             _ => {}
         })
         .detach();
+        cx.subscribe(&hub, |this, hub, _: &crate::SettingsChanged, cx| {
+            let mode = hub.read(cx).settings.code.readme;
+            if this.readme_mode == mode {
+                return;
+            }
+            this.readme_mode = mode;
+            if mode != settings::ReadmeDisplay::Collapsed {
+                this.readme_expanded = false;
+            }
+            if !this.is_file {
+                let rev = this.effective_rev();
+                if mode != settings::ReadmeDisplay::Hide && this.path.is_empty() {
+                    this.want(wants::readme(&this.repo, &rev), max_age_for(&rev), cx);
+                }
+                let changed = this.reload_documents(&rev, cx);
+                this.arrange_rows_with(changed);
+                find::refresh(this, cx);
+                cx.notify();
+            }
+        })
+        .detach();
 
         let star_focus = cx.focus_handle();
         cx.on_focus(&star_focus, window, |this: &mut Self, _, cx| {
@@ -567,6 +590,8 @@ impl CodePage {
             commit_count: None,
             readme_blocks: vec![],
             readme_source: None,
+            readme_mode: hub.read(cx).settings.code.readme,
+            readme_expanded: false,
             read_minutes: 0,
             documents: vec![],
             document: 0,
@@ -741,7 +766,9 @@ impl CodePage {
             self.want_with(sync::insights::contributors(&self.repo), Priority::Background, FRESH, cx);
             self.want_with(wants::languages(&self.repo), Priority::Background, FRESH, cx);
             self.want_with(wants::commit_count(&self.repo, &rev), Priority::Background, max_age, cx);
-            self.want(wants::readme(&self.repo, &rev), max_age, cx);
+            if self.readme_mode != settings::ReadmeDisplay::Hide {
+                self.want(wants::readme(&self.repo, &rev), max_age, cx);
+            }
         }
         // Priority::Now is LIFO (push_front), so push in reverse of desired fetch order.
         self.want(wants::tree(&self.repo, &rev, true), max_age, cx);
@@ -779,6 +806,7 @@ impl CodePage {
         self.comparison = None;
         self.comparison_key = None;
         self.readme_source = None;
+        self.readme_expanded = false;
         // Another place starts at its top.
         self.rows.clear();
         self.list.reset(0);
@@ -1025,6 +1053,7 @@ impl CodePage {
             let had = !self.readme_blocks.is_empty();
             self.readme_blocks.clear();
             self.readme_source = None;
+            self.readme_expanded = false;
             had
         } else {
             self.reload_documents(&rev, cx)
@@ -1114,9 +1143,14 @@ impl CodePage {
         if self.entries.is_empty() {
             rows.push(BrowseRow::State);
         }
-        if self.files_settled && (!self.readme_blocks.is_empty() || self.document > 0) {
+        if self.files_settled
+            && self.readme_mode != settings::ReadmeDisplay::Hide
+            && (!self.readme_blocks.is_empty() || self.document > 0)
+        {
             rows.push(BrowseRow::ReadmeHead);
-            rows.extend((0..self.readme_blocks.len()).map(BrowseRow::ReadmeBlock));
+            if self.readme_mode == settings::ReadmeDisplay::Show || self.readme_expanded || self.document > 0 {
+                rows.extend((0..self.readme_blocks.len()).map(BrowseRow::ReadmeBlock));
+            }
         }
         rows.push(BrowseRow::Rest);
         self.show_rows(rows, remeasure_unchanged);
@@ -2435,5 +2469,66 @@ mod tests {
                 );
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn repo_readme_respects_show_collapsed_and_hide(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let github = testing::demo(dir.path(), cx);
+        let window = cx.add_window(|window, cx| {
+            CodePage::new(1, "acme/rocket".into(), String::new(), String::new(), None, window, cx)
+        });
+        testing::until(cx, "repo readme loaded", |cx| {
+            window
+                .read_with(cx, |p, _| {
+                    p.rows.contains(&BrowseRow::ReadmeHead)
+                        && p.rows.iter().any(|r| matches!(r, BrowseRow::ReadmeBlock(_)))
+                })
+                .unwrap_or(false)
+        });
+
+        // Collapsed shows only the header bar until expanded.
+        cx.update(|cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["code", "readme"], "collapsed", cx)));
+        cx.run_until_parked();
+        window
+            .read_with(cx, |p, _| {
+                assert!(p.rows.contains(&BrowseRow::ReadmeHead));
+                assert!(!p.rows.iter().any(|r| matches!(r, BrowseRow::ReadmeBlock(_))));
+            })
+            .unwrap();
+
+        let _ = window.update(cx, |p, _, cx| p.toggle_readme(cx));
+        cx.run_until_parked();
+        window
+            .read_with(cx, |p, _| {
+                assert!(p.rows.iter().any(|r| matches!(r, BrowseRow::ReadmeBlock(_))));
+            })
+            .unwrap();
+
+        // Hide removes README rows and skips fetching /readme on fresh opens.
+        cx.update(|cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["code", "readme"], "hide", cx)));
+        cx.run_until_parked();
+        window
+            .read_with(cx, |p, _| {
+                assert!(!p.rows.contains(&BrowseRow::ReadmeHead));
+            })
+            .unwrap();
+
+        github.clear_requests();
+        let hidden = cx.add_window(|window, cx| {
+            CodePage::new(1, "acme/rocket".into(), String::new(), String::new(), None, window, cx)
+        });
+        testing::until(cx, "hidden repo files loaded", |cx| {
+            hidden.read_with(cx, |p, _| p.files_settled).unwrap_or(false)
+        });
+        hidden
+            .read_with(cx, |p, _| {
+                assert!(!p.rows.contains(&BrowseRow::ReadmeHead));
+            })
+            .unwrap();
+        assert!(
+            !github.requests().iter().any(|r| r.path.contains("/readme")),
+            "expected no /readme request when code.readme = hide"
+        );
     }
 }

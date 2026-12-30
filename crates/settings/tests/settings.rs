@@ -1224,3 +1224,18 @@ fn code_file_tree_defaults_off_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(!s.code.file_tree);
 }
+
+#[test]
+fn code_readme_parses_show_collapsed_and_hide() {
+    use settings::ReadmeDisplay;
+    assert_eq!(Settings::parse("").0.code.readme, ReadmeDisplay::Show);
+    let (s, problems) = Settings::parse("[code]\nreadme = 'collapsed'");
+    assert!(problems.is_empty());
+    assert_eq!(s.code.readme, ReadmeDisplay::Collapsed);
+    let (s, problems) = Settings::parse("[code]\nreadme = 'hide'");
+    assert!(problems.is_empty());
+    assert_eq!(s.code.readme, ReadmeDisplay::Hide);
+    let (s, problems) = Settings::parse("[code]\nreadme = 'bogus'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.code.readme, ReadmeDisplay::Show);
+}

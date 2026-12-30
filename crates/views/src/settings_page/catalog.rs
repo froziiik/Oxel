@@ -290,6 +290,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::General,
+        heading: "Code",
+        title: "Repository README",
+        help: "Show, collapse or hide READMEs below repository file listings.",
+        key: &["code", "readme"],
+        file_key: "code.readme",
+        default_text: "Show",
+        is_changed: |s| s.code.readme != Settings::default().code.readme,
+    },
+    SettingMeta {
+        section: AppSettings::General,
         heading: "History",
         title: "Record page history",
         help: "Save future page visits on this device.",

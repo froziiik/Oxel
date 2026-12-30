@@ -29,6 +29,7 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["profile", "default_tab"],
     &["code", "wrap_lines"],
     &["code", "file_tree"],
+    &["code", "readme"],
     &["merge", "method"],
     &["tabs", "restore"],
     &["tabs", "first"],
@@ -337,6 +338,7 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "profile.default_tab" => format!("{:?}", s.profile.default_tab),
         "code.wrap_lines" => bool_word(s.code.wrap_lines),
         "code.file_tree" => bool_word(s.code.file_tree),
+        "code.readme" => format!("{:?}", s.code.readme),
         "merge.method" => format!("{:?}", s.merge.method),
         "tabs.restore" => format!("{:?}", s.tabs.restore),
         "tabs.first" => s.tabs.first.id().to_string(),
@@ -778,10 +780,11 @@ message_command = "evil-array"
 
     #[test]
     fn code_settings_export_and_import() {
-        let res = export_toml("[code]\nwrap_lines = true\nfile_tree = true\n").unwrap();
+        let res = export_toml("[code]\nwrap_lines = true\nfile_tree = true\nreadme = \"collapsed\"\n").unwrap();
         assert!(res.toml.contains("wrap_lines = true"), "{}", res.toml);
         assert!(res.toml.contains("file_tree = true"), "{}", res.toml);
+        assert!(res.toml.contains("readme = \"collapsed\""), "{}", res.toml);
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
-        assert_eq!(plan.changes.len(), 2, "{:?}", plan.changes);
+        assert_eq!(plan.changes.len(), 3, "{:?}", plan.changes);
     }
 }

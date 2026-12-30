@@ -334,6 +334,27 @@ impl General {
         )
     }
 
+    fn code_readme_row(&self, mode: settings::ReadmeDisplay, cx: &App) -> Div {
+        use settings::ReadmeDisplay;
+        setting_row(
+            &["code", "readme"],
+            "Repository README",
+            "Show, collapse or hide READMEs below repository file listings.",
+            false,
+            segmented(
+                &["code", "readme"],
+                mode,
+                &[
+                    ("Show", "show", ReadmeDisplay::Show),
+                    ("Collapsed", "collapsed", ReadmeDisplay::Collapsed),
+                    ("Hide", "hide", ReadmeDisplay::Hide),
+                ],
+                cx,
+            ),
+            cx,
+        )
+    }
+
     fn offline_row(&self, ask: settings::Hold, cx: &App) -> Div {
         use settings::Hold;
         setting_row(
@@ -397,6 +418,7 @@ impl General {
             "view.lists" => self.lists_scroll_row(s.view.lists, cx),
             "code.wrap_lines" => self.code_wrap_lines_row(s.code.wrap_lines, cx),
             "code.file_tree" => self.code_file_tree_row(s.code.file_tree, cx),
+            "code.readme" => self.code_readme_row(s.code.readme, cx),
             "offline.ask" => self.offline_row(s.offline.ask, cx),
             "updates.check" => self.updates_row(s.updates.check, cx),
             _ => return None,
@@ -552,7 +574,8 @@ impl Render for General {
             .child(self.lists_scroll_row(s.view.lists, cx));
         let code = group("Code", cx)
             .child(self.code_wrap_lines_row(s.code.wrap_lines, cx))
-            .child(self.code_file_tree_row(s.code.file_tree, cx));
+            .child(self.code_file_tree_row(s.code.file_tree, cx))
+            .child(self.code_readme_row(s.code.readme, cx));
         let groups = [
             group("Tabs", cx)
                 .children(tabs)
