@@ -1906,7 +1906,7 @@ impl Workspace {
         self.show(tab_index, window, cx);
     }
 
-    /// Applies the user's preferred landing tab when navigating to a profile from another page.
+    /// Applies the user's preferred landing tab when navigating to a profile or pull request from another page.
     fn apply_default_tab(route: Route, current: &Route, has_mark: bool, settings: &settings::Settings) -> Route {
         if has_mark {
             return route;
@@ -1919,6 +1919,17 @@ impl Workspace {
                     matches!(current, Route::Profile { login: cur, .. } if cur.eq_ignore_ascii_case(&login));
                 let tab = if on_same_profile { ProfileTab::Overview } else { ProfileTab::Repositories };
                 Route::Profile { login, tab }
+            }
+            Route::Pull { repo, number, tab: views::PullTab::Conversation }
+                if settings.pulls.default_tab == settings::PullDefaultTab::Files =>
+            {
+                let on_same_pull = matches!(
+                    current,
+                    Route::Pull { repo: cur_repo, number: cur_num, .. }
+                        if cur_repo.eq_ignore_ascii_case(&repo) && *cur_num == number
+                );
+                let tab = if on_same_pull { views::PullTab::Conversation } else { views::PullTab::Files };
+                Route::Pull { repo, number, tab }
             }
             other => other,
         }
@@ -3743,5 +3754,31 @@ mod tests {
         // Explicit non-overview tabs are preserved.
         let stars = Route::Profile { login: "mona".into(), tab: ProfileTab::Stars };
         assert_eq!(Workspace::apply_default_tab(stars.clone(), &Route::Home, false, &settings), stars);
+    }
+
+    #[test]
+    fn pulls_default_tab_applies_on_entry_and_preserves_marks_and_switches() {
+        let mut settings = settings::Settings::default();
+        let pr = Route::pull("acme/rocket", 42);
+        assert_eq!(
+            Workspace::apply_default_tab(pr.clone(), &Route::Home, false, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Conversation }
+        );
+        settings.pulls.default_tab = settings::PullDefaultTab::Files;
+        assert_eq!(
+            Workspace::apply_default_tab(pr.clone(), &Route::Home, false, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Files }
+        );
+        // Comment marks keep Conversation so jumping to a comment lands on it.
+        assert_eq!(
+            Workspace::apply_default_tab(pr.clone(), &Route::Home, true, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Conversation }
+        );
+        // Switching back to Conversation on the same PR stays on Conversation.
+        let on_files = Route::Pull { repo: "Acme/Rocket".into(), number: 42, tab: views::PullTab::Files };
+        assert_eq!(
+            Workspace::apply_default_tab(pr, &on_files, false, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Conversation }
+        );
     }
 }

@@ -625,6 +625,16 @@ pub const CATALOG: &[SettingMeta] = &[
     // Pull requests
     SettingMeta {
         section: AppSettings::PullRequests,
+        heading: "Pull requests",
+        title: "Default pull request tab",
+        help: "Which tab opens first when navigating to a pull request.",
+        key: &["pulls", "default_tab"],
+        file_key: "pulls.default_tab",
+        default_text: "Conversation",
+        is_changed: |s| s.pulls.default_tab != Settings::default().pulls.default_tab,
+    },
+    SettingMeta {
+        section: AppSettings::PullRequests,
         heading: "Diffs",
         title: "View",
         help: "How changes are laid out. By width splits when there is room.",

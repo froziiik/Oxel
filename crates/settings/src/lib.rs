@@ -76,6 +76,8 @@ pub const TEMPLATE: &str = "\
 # milestones = true
 # [reviews]
 # keep_drafts_local = false
+# [pulls]
+# default_tab = \"conversation\" # \"conversation\" or \"files\"
 # [history]
 # record = true # save visited pages on this device
 # [diff]
@@ -197,6 +199,7 @@ cfg_enum! {
     Dates { Relative, Full }
     ReadmeDisplay { Show, Collapsed, Hide }
     ProfileDefaultTab { Overview, Repositories }
+    PullDefaultTab { Conversation, Files }
     // Which changes made offline wait for the user once GitHub is back.
     Hold { Comments, Nothing, Everything }
 }
@@ -210,7 +213,8 @@ pub enum TimeFormat {
 }
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
-    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, code: Code, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, code: Code, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, pulls: Pulls, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default, Eq)] Pulls { default_tab: PullDefaultTab }
     #[derive(Default, Eq)] Code { wrap_lines: bool, file_tree: bool, readme: ReadmeDisplay }
     #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
     #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
@@ -412,6 +416,8 @@ impl Settings {
             &[("show", ReadmeDisplay::Show), ("collapsed", ReadmeDisplay::Collapsed), ("hide", ReadmeDisplay::Hide)];
         const PROFILE_TABS: &[(&str, ProfileDefaultTab)] =
             &[("overview", ProfileDefaultTab::Overview), ("repositories", ProfileDefaultTab::Repositories)];
+        const PULL_TABS: &[(&str, PullDefaultTab)] =
+            &[("conversation", PullDefaultTab::Conversation), ("files", PullDefaultTab::Files)];
         let doc = match ImDocument::parse(text) {
             Ok(d) => d,
             Err(e) => {
@@ -499,6 +505,8 @@ impl Settings {
                     "milestones" => c.bool(&mut s.cards.milestones, "cards.milestones", v, sp)),
                 "reviews" => walk!(c, "reviews", item, sp, |c, k, v, sp|
                     "keep_drafts_local" => c.bool(&mut s.reviews.keep_drafts_local, "reviews.keep_drafts_local", v, sp)),
+                "pulls" => walk!(c, "pulls", item, sp, |c, k, v, sp|
+                    "default_tab" => c.en(&mut s.pulls.default_tab, "pulls.default_tab", v, sp, "\"conversation\" or \"files\"", PULL_TABS)),
                 "history" => {
                     if item.as_table_like().is_none() {
                         s.history.record = false;

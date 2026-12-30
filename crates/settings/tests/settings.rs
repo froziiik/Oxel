@@ -1272,3 +1272,15 @@ fn diff_collapse_generated_defaults_on_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(s.diff.collapse_generated);
 }
+
+#[test]
+fn pulls_default_tab_parses_conversation_and_files() {
+    use settings::PullDefaultTab;
+    assert_eq!(Settings::parse("").0.pulls.default_tab, PullDefaultTab::Conversation);
+    let (s, problems) = Settings::parse("[pulls]\ndefault_tab = 'files'");
+    assert!(problems.is_empty());
+    assert_eq!(s.pulls.default_tab, PullDefaultTab::Files);
+    let (s, problems) = Settings::parse("[pulls]\ndefault_tab = 'commits'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.pulls.default_tab, PullDefaultTab::Conversation);
+}

@@ -4,13 +4,29 @@ use gpui_kit::{prelude::*, *};
 
 use super::rows::{group, int_stepper, page, segmented, setting_row, toggle_row};
 use crate::hub;
-use settings::{DiffView, MergeMethod};
+use settings::{DiffView, MergeMethod, PullDefaultTab};
 
 pub struct PullRequests;
 
 pub(super) fn render_setting(file_key: &str, cx: &App) -> Option<Div> {
     let s = hub(cx).read(cx).settings.clone();
     Some(match file_key {
+        "pulls.default_tab" => setting_row(
+            &["pulls", "default_tab"],
+            "Default pull request tab",
+            "Which tab opens first when navigating to a pull request.",
+            false,
+            segmented(
+                &["pulls", "default_tab"],
+                s.pulls.default_tab,
+                &[
+                    ("Conversation", "conversation", PullDefaultTab::Conversation),
+                    ("Files changed", "files", PullDefaultTab::Files),
+                ],
+                cx,
+            ),
+            cx,
+        ),
         "diff.view" => setting_row(
             &["diff", "view"],
             "View",
@@ -113,6 +129,7 @@ pub(super) fn render_setting(file_key: &str, cx: &App) -> Option<Div> {
 
 impl Render for PullRequests {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let opening = group("Pull requests", cx).children(render_setting("pulls.default_tab", cx));
         let diff_keys = [
             "diff.view",
             "diff.tab_width",
@@ -125,6 +142,6 @@ impl Render for PullRequests {
         let diffs = group("Diffs", cx).children(diff_keys.into_iter().filter_map(|k| render_setting(k, cx)));
         let reviews = group("Reviews", cx).children(render_setting("reviews.keep_drafts_local", cx));
         let merging = group("Merging", cx).children(render_setting("merge.method", cx));
-        page("pull-request-settings", [diffs, reviews, merging], cx)
+        page("pull-request-settings", [opening, diffs, reviews, merging], cx)
     }
 }
