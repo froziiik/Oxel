@@ -196,6 +196,77 @@ impl General {
         )
     }
 
+    fn card_row(&self, file_key: &str, cards: &settings::Cards, cx: &App) -> Option<Div> {
+        let off = !cards.enabled;
+        Some(match file_key {
+            "cards.enabled" => toggle_row(
+                "Show hover cards",
+                "Show a preview card when the pointer rests on a link or name.",
+                &["cards", "enabled"],
+                cards.enabled,
+                false,
+                cx,
+            ),
+            "cards.people" => toggle_row(
+                "People and organizations",
+                "Show hover cards when pointing at users and organizations.",
+                &["cards", "people"],
+                cards.people,
+                off,
+                cx,
+            ),
+            "cards.repositories" => toggle_row(
+                "Repositories",
+                "Show hover cards when pointing at repository names.",
+                &["cards", "repositories"],
+                cards.repositories,
+                off,
+                cx,
+            ),
+            "cards.issues_and_pulls" => toggle_row(
+                "Issues and pull requests",
+                "Show hover cards when pointing at issue and pull request links.",
+                &["cards", "issues_and_pulls"],
+                cards.issues_and_pulls,
+                off,
+                cx,
+            ),
+            "cards.commits" => toggle_row(
+                "Commits",
+                "Show hover cards when pointing at commit links.",
+                &["cards", "commits"],
+                cards.commits,
+                off,
+                cx,
+            ),
+            "cards.teams" => toggle_row(
+                "Teams",
+                "Show hover cards when pointing at organization team mentions.",
+                &["cards", "teams"],
+                cards.teams,
+                off,
+                cx,
+            ),
+            "cards.labels" => toggle_row(
+                "Labels",
+                "Show hover cards when pointing at label chips and links.",
+                &["cards", "labels"],
+                cards.labels,
+                off,
+                cx,
+            ),
+            "cards.milestones" => toggle_row(
+                "Milestones",
+                "Show hover cards when pointing at milestone links.",
+                &["cards", "milestones"],
+                cards.milestones,
+                off,
+                cx,
+            ),
+            _ => return None,
+        })
+    }
+
     fn header_scroll_row(&self, header: settings::Header, cx: &App) -> Div {
         use settings::Header;
         setting_row(
@@ -287,6 +358,7 @@ impl General {
             "view.loading" => self.loading_row(s.view.loading, cx),
             "view.load_on_point" => self.load_on_point_row(s.view.load_on_point, cx),
             "view.link_addresses" => self.link_addresses_row(s.view.link_addresses, cx),
+            key if key.starts_with("cards.") => return self.card_row(key, &s.cards, cx),
             "view.header" => self.header_scroll_row(s.view.header, cx),
             "view.lists" => self.lists_scroll_row(s.view.lists, cx),
             "offline.ask" => self.offline_row(s.offline.ask, cx),
@@ -426,6 +498,18 @@ impl Render for General {
             .child(self.loading_row(s.view.loading, cx))
             .child(self.load_on_point_row(s.view.load_on_point, cx));
         let links = group("Links", cx).child(self.link_addresses_row(s.view.link_addresses, cx));
+        let card_keys = [
+            "cards.enabled",
+            "cards.people",
+            "cards.repositories",
+            "cards.issues_and_pulls",
+            "cards.commits",
+            "cards.teams",
+            "cards.labels",
+            "cards.milestones",
+        ];
+        let cards =
+            group("Hover cards", cx).children(card_keys.into_iter().filter_map(|k| self.card_row(k, &s.cards, cx)));
         let scrolling = group("Scrolling", cx)
             .child(self.header_scroll_row(s.view.header, cx))
             .child(self.lists_scroll_row(s.view.lists, cx));
@@ -439,6 +523,7 @@ impl Render for General {
                 .child(double_click_pin),
             loading,
             links,
+            cards,
             scrolling,
             group("History", cx).child(self.history_row(s.history.record, cx)),
             offline,

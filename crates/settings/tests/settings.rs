@@ -1118,3 +1118,35 @@ fn profile_default_tab_parses_overview_and_repositories() {
     assert_eq!(problems.len(), 1);
     assert_eq!(s.profile.default_tab, ProfileDefaultTab::Overview);
 }
+
+#[test]
+fn hover_card_kinds_default_on_and_validate() {
+    let def = Settings::parse("").0.cards;
+    assert!(
+        def.enabled
+            && def.people
+            && def.repositories
+            && def.issues_and_pulls
+            && def.commits
+            && def.teams
+            && def.labels
+            && def.milestones
+    );
+    let (s, problems) = Settings::parse(
+        "[cards]\nenabled = false\npeople = false\nrepositories = false\nissues_and_pulls = false\ncommits = false\nteams = false\nlabels = false\nmilestones = false",
+    );
+    assert!(problems.is_empty());
+    assert!(
+        !s.cards.enabled
+            && !s.cards.people
+            && !s.cards.repositories
+            && !s.cards.issues_and_pulls
+            && !s.cards.commits
+            && !s.cards.teams
+            && !s.cards.labels
+            && !s.cards.milestones
+    );
+    let (s, problems) = Settings::parse("[cards]\npeople = 'nope'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.cards.people);
+}

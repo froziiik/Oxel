@@ -57,6 +57,15 @@ pub const TEMPLATE: &str = "\
 # link_addresses = true # show where a link leads at the bottom of the window while pointing at it
 # header = \"scrolls\" # \"scrolls\" (header moves away when scrolling) or \"stays\" (always visible)
 # lists = \"page\" # \"page\" (lists scroll the whole page) or \"box\" (lists scroll inside their box)
+# [cards] # hover cards shown when resting the pointer on a link
+# enabled = true
+# people = true
+# repositories = true
+# issues_and_pulls = true
+# commits = true
+# teams = true
+# labels = true
+# milestones = true
 # [reviews]
 # keep_drafts_local = false
 # [history]
@@ -181,7 +190,8 @@ cfg_enum! {
 }
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
-    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
     #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
     #[derive(Eq)] View { loading: Loading, load_on_point: bool, link_addresses: bool, header: Header, lists: Lists }
     #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8 }
@@ -211,6 +221,7 @@ defaults!(
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
     Inbox => Self { group_by: GroupBy::Date, mark_read_on_open: true, opens: InboxOpens::Tab },
     View => Self { loading: Loading::Placeholders, load_on_point: true, link_addresses: true, header: Header::Scrolls, lists: Lists::Page },
+    Cards => Self { enabled: true, people: true, repositories: true, issues_and_pulls: true, commits: true, teams: true, labels: true, milestones: true },
     Reviews => Self { keep_drafts_local: false },
     History => Self { record: true },
     Alerts => Self { enabled: true, review_requests: true, mentions: true, failed_checks: true, previews: true },
@@ -444,6 +455,15 @@ impl Settings {
                     "link_addresses" => c.bool(&mut s.view.link_addresses, "view.link_addresses", v, sp),
                     "header" => c.en(&mut s.view.header, "view.header", v, sp, "\"scrolls\" or \"stays\"", &[("scrolls", Header::Scrolls), ("stays", Header::Stays)]),
                     "lists" => c.en(&mut s.view.lists, "view.lists", v, sp, "\"page\" or \"box\"", &[("page", Lists::Page), ("box", Lists::Box)])),
+                "cards" => walk!(c, "cards", item, sp, |c, k, v, sp|
+                    "enabled" => c.bool(&mut s.cards.enabled, "cards.enabled", v, sp),
+                    "people" => c.bool(&mut s.cards.people, "cards.people", v, sp),
+                    "repositories" => c.bool(&mut s.cards.repositories, "cards.repositories", v, sp),
+                    "issues_and_pulls" => c.bool(&mut s.cards.issues_and_pulls, "cards.issues_and_pulls", v, sp),
+                    "commits" => c.bool(&mut s.cards.commits, "cards.commits", v, sp),
+                    "teams" => c.bool(&mut s.cards.teams, "cards.teams", v, sp),
+                    "labels" => c.bool(&mut s.cards.labels, "cards.labels", v, sp),
+                    "milestones" => c.bool(&mut s.cards.milestones, "cards.milestones", v, sp)),
                 "reviews" => walk!(c, "reviews", item, sp, |c, k, v, sp|
                     "keep_drafts_local" => c.bool(&mut s.reviews.keep_drafts_local, "reviews.keep_drafts_local", v, sp)),
                 "history" => {

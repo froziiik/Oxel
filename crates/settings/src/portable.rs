@@ -47,6 +47,14 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["view", "link_addresses"],
     &["view", "header"],
     &["view", "lists"],
+    &["cards", "enabled"],
+    &["cards", "people"],
+    &["cards", "repositories"],
+    &["cards", "issues_and_pulls"],
+    &["cards", "commits"],
+    &["cards", "teams"],
+    &["cards", "labels"],
+    &["cards", "milestones"],
     &["reviews", "keep_drafts_local"],
     &["diff", "view"],
     &["diff", "tab_width"],
@@ -338,6 +346,14 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "view.link_addresses" => bool_word(s.view.link_addresses),
         "view.header" => format!("{:?}", s.view.header),
         "view.lists" => format!("{:?}", s.view.lists),
+        "cards.enabled" => bool_word(s.cards.enabled),
+        "cards.people" => bool_word(s.cards.people),
+        "cards.repositories" => bool_word(s.cards.repositories),
+        "cards.issues_and_pulls" => bool_word(s.cards.issues_and_pulls),
+        "cards.commits" => bool_word(s.cards.commits),
+        "cards.teams" => bool_word(s.cards.teams),
+        "cards.labels" => bool_word(s.cards.labels),
+        "cards.milestones" => bool_word(s.cards.milestones),
         "reviews.keep_drafts_local" => bool_word(s.reviews.keep_drafts_local),
         "diff.view" => format!("{:?}", s.diff.view),
         "diff.tab_width" => s.diff.tab_width.to_string(),
@@ -719,5 +735,14 @@ message_command = "evil-array"
         assert!(res.toml.contains("default_tab = \"repositories\""), "{}", res.toml);
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
         assert_eq!(plan.changes.len(), 4, "{:?}", plan.changes);
+    }
+
+    #[test]
+    fn hover_cards_settings_export_and_import() {
+        let res = export_toml("[cards]\nenabled = true\npeople = false\nlabels = false\n").unwrap();
+        assert!(res.toml.contains("people = false"), "{}", res.toml);
+        assert!(res.toml.contains("labels = false"), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 2, "{:?}", plan.changes);
     }
 }

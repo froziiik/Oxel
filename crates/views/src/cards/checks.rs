@@ -283,3 +283,49 @@ fn text_beside_a_wrapped_link_is_not_the_link(cx: &mut TestAppContext) {
     go(beside, cx);
     assert!(!resting(cx), "the text before it isn't");
 }
+
+#[test]
+fn card_settings_gate_each_subject_kind_independently() {
+    let subjects = [
+        Subject::Person { login: "ada".into() },
+        Subject::Repo { repo: "acme/rocket".into() },
+        Subject::Thread { repo: "acme/rocket".into(), number: 1 },
+        Subject::Commit { repo: "acme/rocket".into(), rev: "abc".into() },
+        Subject::Team { org: "acme".into(), slug: "core".into() },
+        Subject::Label { repo: "acme/rocket".into(), name: "bug".into() },
+        Subject::Milestone { repo: "acme/rocket".into(), number: 1 },
+    ];
+    let mut cfg = settings::Cards::default();
+    assert!(subjects.iter().all(|s| allowed(s, &cfg)));
+
+    cfg.people = false;
+    assert!(!allowed(&subjects[0], &cfg));
+    assert!(subjects[1..].iter().all(|s| allowed(s, &cfg)));
+
+    cfg.people = true;
+    cfg.enabled = false;
+    assert!(subjects.iter().all(|s| !allowed(s, &cfg)));
+}
+
+#[gpui_kit::test]
+fn disabled_hover_card_kind_skips_requests_and_closes_visible_card(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let github = testing::demo(dir.path(), cx);
+    let cx = open(Some(&github), cx);
+
+    cx.update(|_, cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["cards", "people"], false, cx)));
+    go(ADA, cx);
+    wait(600, cx);
+    assert_eq!(asked(&github), 0);
+    assert_eq!(shown(cx), None);
+
+    // Re-enabling shows the card; turning the master switch off closes it immediately.
+    cx.update(|_, cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["cards", "people"], true, cx)));
+    go(AWAY, cx);
+    go(ADA, cx);
+    wait(550, cx);
+    until_shown("ada", cx);
+    cx.update(|_, cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["cards", "enabled"], false, cx)));
+    draw(cx);
+    assert_eq!(shown(cx), None);
+}
