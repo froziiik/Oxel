@@ -65,6 +65,14 @@ pub(super) fn render_setting(file_key: &str, cx: &App) -> Option<Div> {
             false,
             cx,
         ),
+        "diff.check_marks" => toggle_row(
+            "Show check annotations",
+            "Display CI check annotations inline in pull request diffs.",
+            &["diff", "check_marks"],
+            s.diff.check_marks,
+            false,
+            cx,
+        ),
         "reviews.keep_drafts_local" => toggle_row(
             "Keep line comments in Oxel until I send the review",
             "Otherwise they are saved as a pending review on GitHub, which only you can see.",
@@ -97,7 +105,14 @@ pub(super) fn render_setting(file_key: &str, cx: &App) -> Option<Div> {
 
 impl Render for PullRequests {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let diff_keys = ["diff.view", "diff.tab_width", "diff.hide_whitespace", "diff.context", "diff.file_tree"];
+        let diff_keys = [
+            "diff.view",
+            "diff.tab_width",
+            "diff.hide_whitespace",
+            "diff.context",
+            "diff.file_tree",
+            "diff.check_marks",
+        ];
         let diffs = group("Diffs", cx).children(diff_keys.into_iter().filter_map(|k| render_setting(k, cx)));
         let reviews = group("Reviews", cx).children(render_setting("reviews.keep_drafts_local", cx));
         let merging = group("Merging", cx).children(render_setting("merge.method", cx));

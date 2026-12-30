@@ -247,6 +247,12 @@ impl Hub {
                 moved = true;
             }
         }
+        if self.store.setting::<bool>("diff_marks").ok().flatten() == Some(false)
+            && self.settings_file.edit(&["diff", "check_marks"], settings::Value::from(false)).is_ok()
+        {
+            let _ = self.store.forget_setting("diff_marks");
+            moved = true;
+        }
         if moved {
             self.reload_settings();
         }

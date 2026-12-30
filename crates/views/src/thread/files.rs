@@ -396,7 +396,7 @@ impl ThreadPage {
         files.split = diff_look::is_split(cfg.view, width);
         files.quiet = cfg.hide_whitespace;
         files.tab_width = cfg.tab_width;
-        files.show_notes = store.setting("diff_marks").ok().flatten().unwrap_or(true);
+        files.show_notes = cfg.check_marks;
         self.files = Some(files);
         self.load_files(cx);
     }
@@ -422,6 +422,10 @@ impl ThreadPage {
         if state.tree_override.is_none() && state.show_tree != cfg.file_tree {
             state.show_tree = cfg.file_tree;
             state.list.remeasure();
+        }
+        if state.show_notes != cfg.check_marks {
+            state.show_notes = cfg.check_marks;
+            rearrange = true;
         }
         if state.tab_width != cfg.tab_width {
             state.tab_width = cfg.tab_width;

@@ -1250,3 +1250,14 @@ fn diff_file_tree_defaults_on_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(s.diff.file_tree);
 }
+
+#[test]
+fn diff_check_marks_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.diff.check_marks);
+    let (s, problems) = Settings::parse("[diff]\ncheck_marks = false");
+    assert!(problems.is_empty());
+    assert!(!s.diff.check_marks);
+    let (s, problems) = Settings::parse("[diff]\ncheck_marks = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.diff.check_marks);
+}

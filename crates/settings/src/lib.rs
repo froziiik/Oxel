@@ -84,6 +84,7 @@ pub const TEMPLATE: &str = "\
 # hide_whitespace = false # hides changes that are only in spaces or tabs
 # context = 3 # 0..=20, lines around each change in local diffs
 # file_tree = true # show the file tree sidebar by default in pull request diffs
+# check_marks = true # show check annotations on diff lines
 # [alerts]
 # enabled = true
 # review_requests = true
@@ -213,7 +214,7 @@ cfg_struct! {
     #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
     #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
     #[derive(Eq)] View { loading: Loading, load_on_point: bool, preload_lists: bool, link_addresses: bool, header: Header, lists: Lists, width: PageWidth, animate_images: bool }
-    #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8, file_tree: bool }
+    #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8, file_tree: bool, check_marks: bool }
     #[derive(Eq)] Theme { mode: Mode, light: String, dark: String, accent: String, accent_links: bool, graph: Graph }
     #[derive(Eq)] Tabs { first: Start, first_opens: FirstOpens, swipe: bool, double_click_pin: bool, thread_title: ThreadTitle, new: Start, restore: Restore }
     #[derive(Default,Eq)] Merge { method: MergeMethod }
@@ -235,7 +236,7 @@ cfg_struct! {
 defaults!(
     Theme => Self { mode: Mode::System, light: "light".into(), dark: "dark".into(), accent: "default".into(), accent_links: false, graph: Graph::Github },
     Profile => Self { readme: ReadmeDisplay::Show, show_graph: true, show_overview: true, default_tab: ProfileDefaultTab::Overview },
-    Diff => Self { view: DiffView::Unified, tab_width: 4, hide_whitespace: false, context: 3, file_tree: true },
+    Diff => Self { view: DiffView::Unified, tab_width: 4, hide_whitespace: false, context: 3, file_tree: true, check_marks: true },
     Tabs => Self { restore: Restore::All, first: Start::Inbox, first_opens: FirstOpens::Here, swipe: true, double_click_pin: true, thread_title: ThreadTitle::Title, new: Start::Home },
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
     Inbox => Self { group_by: GroupBy::Date, mark_read_on_open: true, opens: InboxOpens::Tab },
@@ -446,7 +447,8 @@ impl Settings {
                     "tab_width" => c.set(&mut s.diff.tab_width, v, sp, v.as_integer().filter(|n| matches!(n, 2 | 4 | 8)).map(|n| n as u8), "diff.tab_width must be 2, 4 or 8."),
                     "hide_whitespace" => c.bool(&mut s.diff.hide_whitespace, "diff.hide_whitespace", v, sp),
                     "context" => c.set(&mut s.diff.context, v, sp, v.as_integer().filter(|n| (0..=20).contains(n)).map(|n| n as u8), "diff.context must be a number from 0 to 20."),
-                    "file_tree" => c.bool(&mut s.diff.file_tree, "diff.file_tree", v, sp)),
+                    "file_tree" => c.bool(&mut s.diff.file_tree, "diff.file_tree", v, sp),
+                    "check_marks" => c.bool(&mut s.diff.check_marks, "diff.check_marks", v, sp)),
                 "dates" => c.en(&mut s.dates, "dates", item, sp, "\"relative\" or \"full\"", DATE_STYLES),
                 "time_format" => c.en(&mut s.time_format, "time_format", item, sp, "\"24h\" or \"12h\"", TIME_FORMATS),
                 "tabs" => walk!(c, "tabs", item, sp, |c, k, v, sp|

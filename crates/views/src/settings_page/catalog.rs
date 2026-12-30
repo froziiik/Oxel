@@ -675,6 +675,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::PullRequests,
+        heading: "Diffs",
+        title: "Show check annotations",
+        help: "Display CI check annotations inline in pull request diffs.",
+        key: &["diff", "check_marks"],
+        file_key: "diff.check_marks",
+        default_text: "On",
+        is_changed: |s| s.diff.check_marks != Settings::default().diff.check_marks,
+    },
+    SettingMeta {
+        section: AppSettings::PullRequests,
         heading: "Reviews",
         title: "Keep line comments in Oxel until I send the review",
         help: "Otherwise they are saved as a pending review on GitHub, which only you can see.",
