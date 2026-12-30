@@ -30,6 +30,7 @@ pub const TEMPLATE: &str = "\
 # readme = \"show\" # \"show\", \"collapsed\" or \"hide\"
 # show_graph = true
 # show_overview = true # activity breakdown chart below the contribution graph
+# default_tab = \"overview\" # \"overview\" or \"repositories\"
 # [merge]
 # method = \"last\" # last, merge, squash or rebase
 # [tabs]
@@ -174,13 +175,14 @@ cfg_enum! {
     DiffView { Unified, Split, Width }
     Dates { Relative, Full }
     ReadmeDisplay { Show, Collapsed, Hide }
+    ProfileDefaultTab { Overview, Repositories }
     // Which changes made offline wait for the user once GitHub is back.
     Hold { Comments, Nothing, Everything }
 }
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
     #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
-    #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool }
+    #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
     #[derive(Eq)] View { loading: Loading, load_on_point: bool, link_addresses: bool, header: Header, lists: Lists }
     #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8 }
     #[derive(Eq)] Theme { mode: Mode, light: String, dark: String, accent: String, accent_links: bool, graph: Graph }
@@ -203,7 +205,7 @@ cfg_struct! {
 }
 defaults!(
     Theme => Self { mode: Mode::System, light: "light".into(), dark: "dark".into(), accent: "default".into(), accent_links: false, graph: Graph::Github },
-    Profile => Self { readme: ReadmeDisplay::Show, show_graph: true, show_overview: true },
+    Profile => Self { readme: ReadmeDisplay::Show, show_graph: true, show_overview: true, default_tab: ProfileDefaultTab::Overview },
     Diff => Self { view: DiffView::Unified, tab_width: 4, hide_whitespace: false, context: 3 },
     Tabs => Self { restore: Restore::All, first: Start::Inbox, first_opens: FirstOpens::Here, swipe: true, double_click_pin: true, thread_title: ThreadTitle::Title, new: Start::Home },
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
@@ -375,6 +377,8 @@ impl Settings {
         const DATE_STYLES: &[(&str, Dates)] = &[("relative", Dates::Relative), ("full", Dates::Full)];
         const README_DISPLAYS: &[(&str, ReadmeDisplay)] =
             &[("show", ReadmeDisplay::Show), ("collapsed", ReadmeDisplay::Collapsed), ("hide", ReadmeDisplay::Hide)];
+        const PROFILE_TABS: &[(&str, ProfileDefaultTab)] =
+            &[("overview", ProfileDefaultTab::Overview), ("repositories", ProfileDefaultTab::Repositories)];
         let doc = match ImDocument::parse(text) {
             Ok(d) => d,
             Err(e) => {
@@ -398,7 +402,8 @@ impl Settings {
                 "profile" => walk!(c, "profile", item, sp, |c, k, v, sp|
                     "readme" => c.en(&mut s.profile.readme, "profile.readme", v, sp, "\"show\", \"collapsed\" or \"hide\"", README_DISPLAYS),
                     "show_graph" => c.bool(&mut s.profile.show_graph, "profile.show_graph", v, sp),
-                    "show_overview" => c.bool(&mut s.profile.show_overview, "profile.show_overview", v, sp)),
+                    "show_overview" => c.bool(&mut s.profile.show_overview, "profile.show_overview", v, sp),
+                    "default_tab" => c.en(&mut s.profile.default_tab, "profile.default_tab", v, sp, "\"overview\" or \"repositories\"", PROFILE_TABS)),
                 "merge" => walk!(c,"merge",item,sp,|c,k,v,sp|
                     "method" => c.en(&mut s.merge.method,"merge.method",v,sp,"last, merge, squash or rebase",&[("last",MergeMethod::Last),("merge",MergeMethod::Merge),("rebase",MergeMethod::Rebase),("squash",MergeMethod::Squash)])),
                 "diff" => walk!(c, "diff", item, sp, |c, k, v, sp|

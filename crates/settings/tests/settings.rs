@@ -1106,3 +1106,15 @@ fn profile_show_overview_defaults_on_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(s.profile.show_overview);
 }
+
+#[test]
+fn profile_default_tab_parses_overview_and_repositories() {
+    use settings::ProfileDefaultTab;
+    assert_eq!(Settings::parse("").0.profile.default_tab, ProfileDefaultTab::Overview);
+    let (s, problems) = Settings::parse("[profile]\ndefault_tab = 'repositories'");
+    assert!(problems.is_empty());
+    assert_eq!(s.profile.default_tab, ProfileDefaultTab::Repositories);
+    let (s, problems) = Settings::parse("[profile]\ndefault_tab = 'stars'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.profile.default_tab, ProfileDefaultTab::Overview);
+}

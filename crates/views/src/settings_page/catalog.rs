@@ -369,6 +369,16 @@ pub const CATALOG: &[SettingMeta] = &[
         default_text: "On",
         is_changed: |s| s.profile.show_overview != Settings::default().profile.show_overview,
     },
+    SettingMeta {
+        section: AppSettings::Appearance,
+        heading: "Profiles",
+        title: "Default profile tab",
+        help: "Which tab opens first when visiting a user or organization profile.",
+        key: &["profile", "default_tab"],
+        file_key: "profile.default_tab",
+        default_text: "Overview",
+        is_changed: |s| s.profile.default_tab != Settings::default().profile.default_tab,
+    },
     // Shortcuts
     SettingMeta {
         section: AppSettings::Shortcuts,

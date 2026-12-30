@@ -1900,6 +1900,24 @@ impl Workspace {
         self.show(tab_index, window, cx);
     }
 
+    /// Applies the user's preferred landing tab when navigating to a profile from another page.
+    fn apply_default_tab(route: Route, current: &Route, has_mark: bool, settings: &settings::Settings) -> Route {
+        if has_mark {
+            return route;
+        }
+        match route {
+            Route::Profile { login, tab: ProfileTab::Overview }
+                if settings.profile.default_tab == settings::ProfileDefaultTab::Repositories =>
+            {
+                let on_same_profile =
+                    matches!(current, Route::Profile { login: cur, .. } if cur.eq_ignore_ascii_case(&login));
+                let tab = if on_same_profile { ProfileTab::Overview } else { ProfileTab::Repositories };
+                Route::Profile { login, tab }
+            }
+            other => other,
+        }
+    }
+
     /// Goes somewhere the way a browser does: in this tab, with a way back.
     fn open(&mut self, place: Place, how: How, window: &mut Window, cx: &mut Context<Self>) {
         // A link to a comment is a link to its page, and something to do there.
@@ -1936,6 +1954,7 @@ impl Workspace {
         }
         let s = &hub(cx).read(cx).settings;
         let (first_opens, inbox_opens) = (s.tabs.first_opens, s.inbox.opens);
+        place.route = Self::apply_default_tab(place.route, &self.tabs[self.active].place.route, mark.is_some(), s);
         let pinned = (self.active == 0).then_some(&self.first.route);
         let how_now =
             how_to_get(how, pinned, &self.tabs[self.active].place.route, &place.route, first_opens, inbox_opens);
@@ -3695,5 +3714,28 @@ mod tests {
                 assert_eq!(this.header_hide, 0., "stays mode resets hidden header");
             })
             .unwrap();
+    }
+
+    #[test]
+    fn profile_default_tab_applies_on_entry_but_allows_switching_back_to_overview() {
+        let mut settings = settings::Settings::default();
+        assert_eq!(
+            Workspace::apply_default_tab(Route::profile("mona"), &Route::Home, false, &settings),
+            Route::Profile { login: "mona".into(), tab: ProfileTab::Overview }
+        );
+        settings.profile.default_tab = settings::ProfileDefaultTab::Repositories;
+        assert_eq!(
+            Workspace::apply_default_tab(Route::profile("mona"), &Route::Home, false, &settings),
+            Route::Profile { login: "mona".into(), tab: ProfileTab::Repositories }
+        );
+        // Switching back to Overview while already on that profile stays on Overview.
+        let on_repos = Route::Profile { login: "Mona".into(), tab: ProfileTab::Repositories };
+        assert_eq!(
+            Workspace::apply_default_tab(Route::profile("mona"), &on_repos, false, &settings),
+            Route::Profile { login: "mona".into(), tab: ProfileTab::Overview }
+        );
+        // Explicit non-overview tabs are preserved.
+        let stars = Route::Profile { login: "mona".into(), tab: ProfileTab::Stars };
+        assert_eq!(Workspace::apply_default_tab(stars.clone(), &Route::Home, false, &settings), stars);
     }
 }

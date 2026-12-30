@@ -25,6 +25,7 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["profile", "readme"],
     &["profile", "show_graph"],
     &["profile", "show_overview"],
+    &["profile", "default_tab"],
     &["merge", "method"],
     &["tabs", "restore"],
     &["tabs", "first"],
@@ -315,6 +316,7 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "profile.readme" => format!("{:?}", s.profile.readme),
         "profile.show_graph" => bool_word(s.profile.show_graph),
         "profile.show_overview" => bool_word(s.profile.show_overview),
+        "profile.default_tab" => format!("{:?}", s.profile.default_tab),
         "merge.method" => format!("{:?}", s.merge.method),
         "tabs.restore" => format!("{:?}", s.tabs.restore),
         "tabs.first" => s.tabs.first.id().to_string(),
@@ -707,12 +709,15 @@ message_command = "evil-array"
 
     #[test]
     fn profile_readme_setting_exports_and_imports() {
-        let res =
-            export_toml("[profile]\nreadme = \"collapsed\"\nshow_graph = false\nshow_overview = false\n").unwrap();
+        let res = export_toml(
+            "[profile]\nreadme = \"collapsed\"\nshow_graph = false\nshow_overview = false\ndefault_tab = \"repositories\"\n",
+        )
+        .unwrap();
         assert!(res.toml.contains("readme = \"collapsed\""), "{}", res.toml);
         assert!(res.toml.contains("show_graph = false"), "{}", res.toml);
         assert!(res.toml.contains("show_overview = false"), "{}", res.toml);
+        assert!(res.toml.contains("default_tab = \"repositories\""), "{}", res.toml);
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
-        assert_eq!(plan.changes.len(), 3, "{:?}", plan.changes);
+        assert_eq!(plan.changes.len(), 4, "{:?}", plan.changes);
     }
 }

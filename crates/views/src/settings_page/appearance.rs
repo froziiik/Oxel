@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use gpui_kit::{prelude::*, *};
-use settings::{Dates, Density, Font, Mode, ReadmeDisplay, Theme};
+use settings::{Dates, Density, Font, Mode, ProfileDefaultTab, ReadmeDisplay, Theme};
 use ui::{Accent, ActiveLook, Button, Input, InputEvent, InputState, Octicon, Tooltip, color, fonts, octicon, theme};
 
 use super::{
@@ -31,6 +31,10 @@ const README_DISPLAYS: &[(&str, &str, ReadmeDisplay)] = &[
     ("Show", "show", ReadmeDisplay::Show),
     ("Collapsed", "collapsed", ReadmeDisplay::Collapsed),
     ("Hide", "hide", ReadmeDisplay::Hide),
+];
+const PROFILE_TABS: &[(&str, &str, ProfileDefaultTab)] = &[
+    ("Overview", "overview", ProfileDefaultTab::Overview),
+    ("Repositories", "repositories", ProfileDefaultTab::Repositories),
 ];
 
 /// Light or dark and how close together things are, for the welcome.
@@ -410,6 +414,14 @@ impl Appearance {
                 !s.profile.show_graph,
                 cx,
             ),
+            "profile.default_tab" => setting_row(
+                &["profile", "default_tab"],
+                "Default profile tab",
+                "Which tab opens first when visiting a user or organization profile.",
+                false,
+                segmented(&["profile", "default_tab"], s.profile.default_tab, PROFILE_TABS, cx),
+                cx,
+            ),
             _ => return None,
         })
     }
@@ -502,7 +514,8 @@ impl Render for Appearance {
         let sizes =
             group("Text and spacing", cx).children(size_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let profile_keys = ["theme.graph", "profile.show_graph", "profile.show_overview", "profile.readme"];
+        let profile_keys =
+            ["theme.graph", "profile.show_graph", "profile.show_overview", "profile.readme", "profile.default_tab"];
         let profiles =
             group("Profiles", cx).children(profile_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
