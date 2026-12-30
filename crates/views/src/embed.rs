@@ -267,7 +267,7 @@ impl Render for Large {
             })))
             .child(div().flex_1())
             .children(self.buttons(cx));
-        vstack(12.).child(bar).child(
+        vstack(12.).child(bar).child(ui::guards_horizontal_scroll(
             div()
                 .id("large")
                 .w_full()
@@ -276,7 +276,7 @@ impl Render for Large {
                 .bg(color(p.bg_default))
                 .overflow_scroll()
                 .child(div().flex().min_w_full().min_h_full().items_center().justify_center().child(picture)),
-        )
+        ))
     }
 }
 

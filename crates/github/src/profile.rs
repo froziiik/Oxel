@@ -448,11 +448,24 @@ impl Day {
     }
 }
 
+/// A repository someone contributed to.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ContribRepo {
+    #[serde(deserialize_with = "or_default")]
+    pub name_with_owner: String,
+    #[serde(deserialize_with = "or_default")]
+    pub is_private: bool,
+    /// Only organizations have an `id` here. The calendar asks for it, the timeline doesn't.
+    #[serde(deserialize_with = "or_default")]
+    pub owner: Person,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct InRepo {
     #[serde(deserialize_with = "or_default")]
-    pub repository: RepoName,
+    pub repository: ContribRepo,
     #[serde(deserialize_with = "or_default")]
     pub contributions: Total,
 }
@@ -461,7 +474,7 @@ pub struct InRepo {
 #[serde(default, rename_all = "camelCase")]
 pub struct PrInRepo {
     #[serde(deserialize_with = "or_default")]
-    pub repository: RepoName,
+    pub repository: ContribRepo,
     #[serde(deserialize_with = "or_default")]
     pub contributions: PrContribs,
 }
@@ -502,7 +515,7 @@ pub struct ContribPr {
 #[serde(default, rename_all = "camelCase")]
 pub struct IssueInRepo {
     #[serde(deserialize_with = "or_default")]
-    pub repository: RepoName,
+    pub repository: ContribRepo,
     #[serde(deserialize_with = "or_default")]
     pub contributions: IssueContribs,
 }

@@ -266,14 +266,14 @@ impl LocalPage {
                     dialog.title(format!("Switch on {name}?")).w(px(640.)).child(
                         vstack(12.)
                             .child("Git will run this file as a program.")
-                            .child(
+                            .child(ui::guards_horizontal_scroll(
                                 div()
                                     .id("hook-code")
                                     .max_h(px(360.))
                                     .overflow_scroll()
                                     .font_family(cx.look().code_font.clone())
                                     .child(text.clone()),
-                            )
+                            ))
                             .child(
                                 hstack(8.)
                                     .justify_end()

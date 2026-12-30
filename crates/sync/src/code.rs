@@ -298,6 +298,16 @@ pub fn releases(repo: &str) -> Want {
     Want::Rest(format!("/repos/{repo}/releases?per_page=30"))
 }
 
+/// First page of releases for sidebar summaries without paginating the entire release history.
+pub fn latest_releases(repo: &str) -> Want {
+    Want::One(format!("/repos/{repo}/releases?per_page=10"))
+}
+
+/// First page of branches for protection flags without paginating every branch in a repository.
+pub fn branches_rest_page(repo: &str) -> Want {
+    Want::One(format!("/repos/{repo}/branches?per_page=100"))
+}
+
 pub fn compare(repo: &str, range: &str) -> Want {
     Want::One(format!("/repos/{repo}/compare/{}", encode_path(range)))
 }

@@ -1,12 +1,17 @@
 //! The releases of a repository, or one of them with everything about it.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+    sync::Arc,
+};
 
 use github::code::{Release, TagItem};
 use gpui_kit::{prelude::*, *};
 use render::html::Block;
 use serde_json::Value;
-use store::Change;
+use store::{Change, Store};
 use sync::{
     Priority, Want, code as wants,
     releases::{self, ReleaseChange},
@@ -20,18 +25,118 @@ use crate::{
     Page, Route, avatar,
     bits::{hstack, leads_to, login, page_room, page_row, strong, tag, vstack},
     code::{FRESH, Refresh, releases_or_tags, state_box_outline},
-    content::{Draw, Fold, OnFold, OnJump, PART, text_between},
+    content::{Draw, Fold, OnFold, OnJump, PART},
     hub,
     picker::{Picker, PickerEvent, PickerItem, PickerVisual},
     repos::small_note,
     thread::REACTIONS,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReleaseRow {
     Head(usize),
     Block(usize, usize),
+    ListItem(usize, usize, usize),
     Assets(usize),
+}
+
+impl ReleaseRow {
+    fn release_index(self) -> usize {
+        match self {
+            Self::Head(i) | Self::Block(i, _) | Self::ListItem(i, _, _) | Self::Assets(i) => i,
+        }
+    }
+}
+
+type ParsedCache = HashMap<(u64, String), (u64, Arc<Vec<Block>>)>;
+
+struct LoadedReleases {
+    latest: Option<u64>,
+    releases: Option<Vec<Release>>,
+    blocks: Vec<Arc<Vec<Block>>>,
+    rows: Vec<ReleaseRow>,
+    parsed: ParsedCache,
+}
+
+fn body_hash(r: &Release) -> u64 {
+    let mut h = DefaultHasher::new();
+    r.body_html.hash(&mut h);
+    r.body.hash(&mut h);
+    h.finish()
+}
+
+fn parse_release_blocks(r: &Release) -> Vec<Block> {
+    if let Some(html) = &r.body_html
+        && !html.is_empty()
+    {
+        render::html::parse(html)
+    } else if let Some(body) = &r.body
+        && !body.is_empty()
+    {
+        render::html::parse(&format!("<p>{}</p>", body.replace('&', "&amp;").replace('<', "&lt;")))
+    } else {
+        vec![]
+    }
+}
+
+fn row_order(i: usize, b: usize, item: usize) -> u64 {
+    // 16 bits release (65k) | 12 bits block (4096) | 12 bits list item (4096) = 40 bits; << PART (24) fits in u64.
+    ((i.min(0xffff) as u64) << 24) | ((b.min(0x0fff) as u64) << 12) | (item.min(0x0fff) as u64)
+}
+
+fn build_rows(blocks: &[Arc<Vec<Block>>]) -> Vec<ReleaseRow> {
+    let mut rows = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        rows.push(ReleaseRow::Head(i));
+        for (j, block) in b.iter().enumerate() {
+            match block {
+                Block::List { items, .. } if items.len() > 1 => {
+                    for k in 0..items.len() {
+                        rows.push(ReleaseRow::ListItem(i, j, k));
+                    }
+                }
+                _ => rows.push(ReleaseRow::Block(i, j)),
+            }
+        }
+        rows.push(ReleaseRow::Assets(i));
+    }
+    rows
+}
+
+fn load_releases(
+    store: &Store,
+    account: u64,
+    repo: &str,
+    only: Option<&str>,
+    mut cache: ParsedCache,
+) -> LoadedReleases {
+    let all = store.list::<Release>(account, &wants::releases(repo).key()).ok().flatten();
+    let latest = all.iter().flatten().find(|r| !r.draft && !r.prerelease).map(|r| r.id);
+    let list = match only {
+        None => all,
+        Some(tag) => {
+            let one = store.page_as(account, &releases::release(repo, tag).key()).ok().flatten();
+            let known = all.into_iter().flatten().find(|r| r.tag_name == tag);
+            known.or(one).map(|r| vec![r])
+        }
+    };
+    let Some(list) = list else {
+        return LoadedReleases { latest, releases: None, blocks: vec![], rows: vec![], parsed: cache };
+    };
+    let mut next_cache = ParsedCache::with_capacity(list.len());
+    let mut blocks = Vec::with_capacity(list.len());
+    for r in &list {
+        let key = (r.id, r.tag_name.clone());
+        let hash = body_hash(r);
+        let parsed = match cache.remove(&key) {
+            Some((old_hash, existing)) if old_hash == hash => existing,
+            _ => Arc::new(parse_release_blocks(r)),
+        };
+        next_cache.insert(key, (hash, parsed.clone()));
+        blocks.push(parsed);
+    }
+    let rows = build_rows(&blocks);
+    LoadedReleases { latest, releases: Some(list), blocks, rows, parsed: next_cache }
 }
 
 pub struct ReleasesPage {
@@ -43,12 +148,15 @@ pub struct ReleasesPage {
     /// The first that is no pre-release, by its number.
     latest: Option<u64>,
     releases: Vec<Release>,
-    blocks: Vec<Vec<Block>>,
+    blocks: Vec<Arc<Vec<Block>>>,
+    parsed: ParsedCache,
     rows: Vec<ReleaseRow>,
     folds: HashSet<Fold>,
     list: ListState,
     /// Tags to compare a release with, by the release's place.
     compare: Option<(usize, Entity<Picker>)>,
+    reload_task: Option<Task<()>>,
+    reload_again: bool,
     focus: FocusHandle,
 }
 
@@ -56,7 +164,15 @@ impl ReleasesPage {
     pub fn new(account: u64, repo: String, only: Option<String>, cx: &mut Context<Self>) -> Self {
         let hub = hub(cx).clone();
         cx.subscribe(&hub, |this, _, change: &Change, cx| match change {
-            Change::Page(acc, key) if *acc == this.account && this.keys.contains(key) => this.reload(cx),
+            Change::Page(acc, key) if *acc == this.account && this.keys.contains(key) => {
+                if this.is_release_key(key) {
+                    this.reload(cx);
+                } else if *key == wants::tags(&this.repo).key() {
+                    this.refresh_compare_tags(cx);
+                } else {
+                    cx.notify();
+                }
+            }
             Change::Image(_) => cx.notify(),
             // Rows of files come and go, so the heights change too.
             Change::Transfers => {
@@ -75,15 +191,25 @@ impl ReleasesPage {
             latest: None,
             releases: vec![],
             blocks: vec![],
+            parsed: HashMap::new(),
             rows: vec![],
             folds: HashSet::new(),
             list: ListState::new(0, ListAlignment::Top, px(600.)),
             compare: None,
+            reload_task: None,
+            reload_again: false,
             focus: cx.focus_handle(),
         };
         this.reload(cx);
         this.ask(FRESH, cx);
         this
+    }
+
+    fn is_release_key(&self, key: &str) -> bool {
+        if key == wants::releases(&self.repo).key() {
+            return true;
+        }
+        self.only.as_deref().is_some_and(|tag| key == releases::release(&self.repo, tag).key())
     }
 
     fn want(&mut self, want: Want, max_age: u64, cx: &App) {
@@ -94,59 +220,78 @@ impl ReleasesPage {
     fn ask(&mut self, max_age: u64, cx: &App) {
         self.want(wants::repository(&self.repo), FRESH, cx);
         self.want(wants::releases(&self.repo), max_age, cx);
-        self.want(wants::tags(&self.repo), FRESH, cx);
         if let Some(tag) = self.only.clone() {
             self.want(releases::release(&self.repo, &tag), max_age, cx);
         }
     }
 
-    /// All releases, or the one this page is about. An old one isn't among the first, and a draft
-    /// is nowhere else.
-    fn read(&mut self, cx: &App) -> Option<Vec<Release>> {
-        let store = &hub(cx).read(cx).store;
-        let all = store.list::<Release>(self.account, &wants::releases(&self.repo).key()).ok().flatten();
-        self.latest = all.iter().flatten().find(|r| !r.draft && !r.prerelease).map(|r| r.id);
-        let Some(tag) = &self.only else { return all };
-        let one = store.page_as(self.account, &releases::release(&self.repo, tag).key()).ok().flatten();
-        let known = all.into_iter().flatten().find(|r| r.tag_name == *tag);
-        Some(vec![known.or(one)?])
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.reload_task.is_some() {
+            self.reload_again = true;
+            return;
+        }
+        let store = hub(cx).read(cx).store.clone();
+        let (account, repo, only) = (self.account, self.repo.clone(), self.only.clone());
+        let cache = self.parsed.clone();
+        let work = cx.background_spawn(async move { load_releases(&store, account, &repo, only.as_deref(), cache) });
+        self.reload_task = Some(cx.spawn(async move |this, cx| {
+            let loaded = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reload_task = None;
+                this.apply_loaded(loaded, cx);
+                if std::mem::take(&mut this.reload_again) {
+                    this.reload(cx);
+                }
+            });
+        }));
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        if let Some(list) = self.read(cx) {
-            let blocks: Vec<Vec<Block>> = list
+    fn apply_loaded(&mut self, loaded: LoadedReleases, cx: &mut Context<Self>) {
+        let old_latest = self.latest;
+        self.latest = loaded.latest;
+        self.parsed = loaded.parsed;
+        if let Some(list) = loaded.releases {
+            let rows = loaded.rows;
+            let same_release = |old_i: usize, new_i: usize| -> bool {
+                let (Some(a), Some(b)) = (self.releases.get(old_i), list.get(new_i)) else { return false };
+                let a_latest = old_latest == Some(a.id) && !a.draft;
+                let b_latest = self.latest == Some(b.id) && !b.draft;
+                a_latest == b_latest && a == b
+            };
+            let same = self
+                .rows
                 .iter()
-                .map(|r| {
-                    if let Some(html) = &r.body_html
-                        && !html.is_empty()
-                    {
-                        render::html::parse(html)
-                    } else if let Some(body) = &r.body
-                        && !body.is_empty()
-                    {
-                        render::html::parse(&format!("<p>{}</p>", body.replace('&', "&amp;").replace('<', "&lt;")))
-                    } else {
-                        vec![]
-                    }
-                })
-                .collect();
-            let mut rows = Vec::new();
-            for (i, b) in blocks.iter().enumerate() {
-                rows.push(ReleaseRow::Head(i));
-                for j in 0..b.len() {
-                    rows.push(ReleaseRow::Block(i, j));
-                }
-                rows.push(ReleaseRow::Assets(i));
-            }
+                .zip(&rows)
+                .take_while(|(a, b)| a == b && same_release(a.release_index(), b.release_index()))
+                .count();
+            let max_tail = self.rows.len().min(rows.len()) - same;
+            let tail =
+                self.rows
+                    .iter()
+                    .rev()
+                    .zip(rows.iter().rev())
+                    .take(max_tail)
+                    .take_while(|(a, b)| {
+                        let (ai, bi) = (a.release_index(), b.release_index());
+                        // Trailing rows match structurally (same kind/block/item) and belong to an identical release.
+                        let same_kind = match (a, b) {
+                            (ReleaseRow::Head(_), ReleaseRow::Head(_))
+                            | (ReleaseRow::Assets(_), ReleaseRow::Assets(_)) => true,
+                            (ReleaseRow::Block(_, ab), ReleaseRow::Block(_, bb)) => ab == bb,
+                            (ReleaseRow::ListItem(_, ab, ak), ReleaseRow::ListItem(_, bb, bk)) => ab == bb && ak == bk,
+                            _ => false,
+                        };
+                        same_kind && same_release(ai, bi)
+                    })
+                    .count();
+            let old_len = self.rows.len();
+            let new_len = rows.len();
             self.releases = list;
-            self.blocks = blocks;
-            // Something changed in a release: whoever reads it stays where they are.
-            if rows.len() == self.rows.len() {
-                self.list.remeasure();
-            } else {
-                self.list.reset(rows.len());
-            }
+            self.blocks = loaded.blocks;
             self.rows = rows;
+            if same != old_len || same != new_len {
+                self.list.splice(same..old_len - tail, new_len - same - tail);
+            }
             if self.only.is_some()
                 && let Some(id) = self.releases.first().map(|r| r.id).filter(|id| *id > 0)
             {
@@ -158,6 +303,9 @@ impl ReleasesPage {
         } else if self.only.is_some() {
             // Deleted meanwhile.
             self.releases.clear();
+            self.blocks.clear();
+            self.rows.clear();
+            self.list.reset(0);
         }
         cx.notify();
     }
@@ -302,22 +450,42 @@ impl ReleasesPage {
         cx.defer(move |cx| hub(cx).clone().update(cx, |h, cx| h.open(account, route, background, cx)));
     }
 
+    fn compare_tag_items(&self, tag: &str, cx: &App) -> (Vec<PickerItem>, bool) {
+        let want = wants::tags(&self.repo);
+        let key = want.key();
+        let hub_ref = hub(cx).read(cx);
+        let tags = hub_ref.store.list::<TagItem>(self.account, &key);
+        let others = tags.ok().flatten().unwrap_or_default().into_iter().map(|t| t.name).filter(|t| *t != tag);
+        let items = others
+            .map(|name| PickerItem {
+                id: name.clone(),
+                title: name,
+                detail: None,
+                visual: PickerVisual::Icon(Octicon::Tag),
+            })
+            .collect();
+        let loading = hub_ref.engine.page_state(self.account, &key).loading;
+        (items, loading)
+    }
+
+    fn refresh_compare_tags(&mut self, cx: &mut Context<Self>) {
+        let Some((i, picker)) = self.compare.clone() else { return };
+        let Some(tag) = self.releases.get(i).map(|r| r.tag_name.clone()) else { return };
+        let (items, loading) = self.compare_tag_items(&tag, cx);
+        picker.update(cx, |picker, cx| picker.set_items(items, loading, cx));
+    }
+
     fn open_compare(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.compare.take().is_some_and(|(open, _)| open == i) {
             cx.notify();
             return;
         }
+        self.want(wants::tags(&self.repo), FRESH, cx);
         let tag = self.releases[i].tag_name.clone();
-        let tags = hub(cx).read(cx).store.list::<TagItem>(self.account, &wants::tags(&self.repo).key());
-        let others = tags.ok().flatten().unwrap_or_default().into_iter().map(|t| t.name).filter(|t| *t != tag);
-        let item = |name: String| PickerItem {
-            id: name.clone(),
-            title: name,
-            detail: None,
-            visual: PickerVisual::Icon(Octicon::Tag),
-        };
-        let items = others.map(item).collect();
-        let picker = cx.new(|cx| Picker::new("Compare with", "Find a tag", false, items, vec![], window, cx));
+        let (items, loading) = self.compare_tag_items(&tag, cx);
+        let picker = cx.new(|cx| {
+            Picker::new("Compare with", "Find a tag", false, items, vec![], window, cx).with_loading(loading)
+        });
         cx.subscribe(&picker, move |this, _, event: &PickerEvent, cx| {
             this.compare = None;
             if let PickerEvent::Close(chosen) = event
@@ -450,7 +618,11 @@ impl ReleasesPage {
                                             }))
                                     })
                                     .child(octicon(Octicon::Tag, p.fg_muted))
-                                    .child(ui::RichText::plain(("rel-tag-text", i), i as u64, r.tag_name.clone())),
+                                    .child(ui::RichText::plain(
+                                        ("rel-tag-text", i),
+                                        row_order(i, 0, 0) << PART,
+                                        r.tag_name.clone(),
+                                    )),
                             ),
                     )
                     .into_any_element()
@@ -473,7 +645,9 @@ impl ReleasesPage {
                         let Some(block) = this.blocks.get(i).and_then(|b| render::html::place_of(b, place)) else {
                             return;
                         };
-                        let Some(row) = this.rows.iter().position(|row| *row == ReleaseRow::Block(i, block)) else {
+                        let Some(row) = this.rows.iter().position(|row| {
+                            *row == ReleaseRow::Block(i, block) || *row == ReleaseRow::ListItem(i, block, 0)
+                        }) else {
                             return;
                         };
                         this.list.scroll_to(ListOffset { item_ix: row, offset_in_item: px(0.) });
@@ -485,7 +659,7 @@ impl ReleasesPage {
                     .document()
                     .autolinks(crate::autolink::of(account, &self.repo, cx))
                     .jumps(on_jump)
-                    .at(b, ((i as u64) << 16) | b as u64);
+                    .at(b, row_order(i, b, 0));
                 div()
                     .id(("rel-block", (i << 16) | b))
                     .w_full()
@@ -499,6 +673,58 @@ impl ReleasesPage {
                     .flex()
                     .flex_col()
                     .child(draw.block(block, Some(window), cx))
+                    .into_any_element()
+            }
+            ReleaseRow::ListItem(i, b, item_ix) => {
+                let Some(Block::List { start, items }) = self.blocks.get(i).and_then(|bs| bs.get(b)) else {
+                    return div().into_any_element();
+                };
+                let Some(item) = items.get(item_ix) else { return div().into_any_element() };
+                let view = cx.weak_entity();
+                let on_fold: OnFold = Rc::new(move |fold, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if !this.folds.remove(&fold) {
+                            this.folds.insert(fold);
+                        }
+                        this.list.remeasure();
+                        cx.notify();
+                    });
+                });
+                let view = cx.weak_entity();
+                let on_jump: OnJump = Rc::new(move |place, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        let Some(block) = this.blocks.get(i).and_then(|b| render::html::place_of(b, place)) else {
+                            return;
+                        };
+                        let Some(row) = this.rows.iter().position(|row| {
+                            *row == ReleaseRow::Block(i, block) || *row == ReleaseRow::ListItem(i, block, 0)
+                        }) else {
+                            return;
+                        };
+                        this.list.scroll_to(ListOffset { item_ix: row, offset_in_item: px(0.) });
+                        cx.notify();
+                    });
+                });
+                let room = page_room(window) - 34.;
+                let mut draw = Draw::new(account, 100 + i as u64, &self.folds, on_fold, room)
+                    .document()
+                    .autolinks(crate::autolink::of(account, &self.repo, cx))
+                    .jumps(on_jump)
+                    .at(b, row_order(i, b, item_ix));
+                let last_item = item_ix + 1 == items.len();
+                div()
+                    .id(("rel-list-item", row_order(i, b, item_ix) as usize))
+                    .w_full()
+                    .px(px(16.))
+                    .pt(px(if b == 0 && item_ix == 0 { 16. } else { 0. }))
+                    .pb(px(if last_item { 16. } else { 4. }))
+                    .bg(color(p.bg_default))
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(color(p.border_default))
+                    .flex()
+                    .flex_col()
+                    .child(draw.list_item(*start, item_ix, item, Some(window), cx))
                     .into_any_element()
             }
             ReleaseRow::Assets(i) => {
@@ -603,18 +829,29 @@ impl Render for ReleasesPage {
             let between: TextBetween = Rc::new(move |from, to, cx| {
                 let this = view.read(cx);
                 let mut texts = vec![];
-                for (i, blocks) in this.blocks.iter().enumerate() {
-                    // Only this release's part of the way.
-                    let (low, high) = ((i as u64) << 16, (i as u64) << 16 | blocks.len() as u64);
-                    let (from, to) = (from.max(low << PART), to.min(high << PART));
-                    if from < to {
-                        texts.extend(text_between(from, to, cx, |at| {
-                            let b = (at & 0xffff) as usize;
-                            let draw =
-                                Draw::new(account, 100 + i as u64, &this.folds, Rc::new(|_, _, _| {}), 0.).document();
-                            Some((draw.at(b, at), blocks.get(b)?))
-                        }));
+                for row in &this.rows {
+                    let (i, b, item_ix) = match *row {
+                        ReleaseRow::Block(i, b) => (i, b, None),
+                        ReleaseRow::ListItem(i, b, k) => (i, b, Some(k)),
+                        ReleaseRow::Head(_) | ReleaseRow::Assets(_) => continue,
+                    };
+                    let order = row_order(i, b, item_ix.unwrap_or(0));
+                    let row_low = order << PART;
+                    let row_high = (order + 1) << PART;
+                    if row_high <= from || row_low >= to {
+                        continue;
                     }
+                    let Some(block) = this.blocks.get(i).and_then(|bs| bs.get(b)) else { continue };
+                    let draw = Draw::new(account, 100 + i as u64, &this.folds, Rc::new(|_, _, _| {}), 0.)
+                        .document()
+                        .at(b, order);
+                    let row_texts = match (block, item_ix) {
+                        (Block::List { items, .. }, Some(k)) => {
+                            items.get(k).map(|item| draw.list_item_texts(item, cx)).unwrap_or_default()
+                        }
+                        _ => draw.texts(block, cx),
+                    };
+                    texts.extend(row_texts.into_iter().filter(|(at, _)| (from + 1..to).contains(at)).map(|(_, t)| t));
                 }
                 texts
             });
@@ -707,7 +944,7 @@ mod offer_checks {
         let save = |list: &str| store.save_page(1, &wants::releases("a/b").key(), list, None, None).unwrap();
         let page = Opened::new(cx, |_, cx| ReleasesPage::new(1, "a/b".into(), Some("v1".into()), cx));
         let opened = Rc::new(std::cell::Cell::new(0));
-        let (tag, delete) = page.update(cx, |p, _, cx| {
+        page.update(cx, |p, _, cx| {
             let count = opened.clone();
             cx.subscribe(&hub(cx).clone(), move |_, _, event: &crate::Open, _| {
                 if matches!(&event.place.route,Route::Code{rev,..} if rev=="v1") {
@@ -717,6 +954,9 @@ mod offer_checks {
             .detach();
             save(r#"[{"id":4,"tag_name":"v1"}]"#);
             p.reload(cx);
+        });
+        cx.run_until_parked();
+        let (tag, delete) = page.update(cx, |p, _, cx| {
             let mut commands = p.actions(cx);
             let delete = commands.remove(commands.iter().position(|a| a.id == "delete-release").unwrap());
             (commands.into_iter().find(|a| a.id == "rel-tag").unwrap(), delete)
@@ -726,9 +966,15 @@ mod offer_checks {
         page.update(cx, |p, _, cx| {
             save(r#"[{"id":4,"tag_name":"v1","immutable":true}]"#);
             p.reload(cx);
+        });
+        cx.run_until_parked();
+        page.update(cx, |p, _, cx| {
             assert!(!p.actions(cx).iter().any(|a| a.id == "edit"));
             save(r#"[{"id":4,"tag_name":"v1","immutable":true,"draft":true}]"#);
             p.reload(cx);
+        });
+        cx.run_until_parked();
+        page.update(cx, |p, _, cx| {
             assert!(p.actions(cx).is_empty());
         });
         page.run(cx, &tag);
@@ -736,5 +982,48 @@ mod offer_checks {
         assert!(!page.asks(cx));
         assert_eq!(opened.get(), 1);
         assert_eq!(store.outbox(Some(1)).unwrap().len(), 0);
+    }
+
+    #[gpui_kit::test]
+    fn appending_release_pages_preserves_scroll_position_and_splits_long_lists(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        testing::install(dir.path(), cx);
+        let store = cx.update(|cx| crate::hub(cx).read(cx).store.clone());
+        let rel_key = wants::releases("a/b").key();
+        let tags_key = wants::tags("a/b").key();
+        let items: String = (0..40).map(|i| format!("<li>Change {i}</li>")).collect();
+        let page1 = serde_json::json!([
+            { "id": 10, "tag_name": "v2.0", "name": "v2.0", "body_html": format!("<ul>{items}</ul>") },
+            { "id": 9, "tag_name": "v1.9", "name": "v1.9", "body_html": "<p>Notes</p>" }
+        ])
+        .to_string();
+        store.save_page(1, &rel_key, &page1, None, Some("page2")).unwrap();
+
+        let page = Opened::new(cx, |_, cx| ReleasesPage::new(1, "a/b".into(), None, cx));
+        cx.run_until_parked();
+
+        page.update(cx, |p, _, _| {
+            assert!(!p.keys.contains(&tags_key), "tags should only be fetched when Compare is opened");
+            assert_eq!(p.releases.len(), 2);
+            let list_rows = p.rows.iter().filter(|r| matches!(r, ReleaseRow::ListItem(0, 0, _))).count();
+            assert_eq!(list_rows, 40, "long release bullet lists should be split into individual rows");
+            p.list.scroll_to(ListOffset { item_ix: 15, offset_in_item: px(12.) });
+        });
+
+        let page2 = serde_json::json!([
+            { "id": 8, "tag_name": "v1.8", "name": "v1.8", "body_html": "<p>Older</p>" }
+        ])
+        .to_string();
+        store.save_page(1, &format!("{rel_key}#2"), &page2, None, None).unwrap();
+        cx.run_until_parked();
+
+        page.update(cx, |p, _, _| {
+            assert_eq!(p.releases.len(), 3);
+            assert_eq!(
+                p.list.logical_scroll_top(),
+                ListOffset { item_ix: 15, offset_in_item: px(12.) },
+                "appending a paginated release tail must splice instead of resetting scroll position"
+            );
+        });
     }
 }

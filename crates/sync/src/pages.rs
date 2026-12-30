@@ -162,8 +162,14 @@ const TOO_LARGE: &str = "This file is larger than 1 MB";
 impl Inner {
     pub(crate) fn want(&self, account: u64, want: Want, priority: Priority, max_age: u64) {
         let key = want.key();
-        let saved = self.store.page(account, &key).ok().flatten();
-        if saved.is_some_and(|p| now().saturating_sub(p.fetched_at) < max_age) {
+        if max_age > 0
+            && self
+                .store
+                .page_time(account, &key)
+                .ok()
+                .flatten()
+                .is_some_and(|fetched_at| now().saturating_sub(fetched_at) < max_age)
+        {
             return;
         }
         let mut state = self.state();
@@ -216,8 +222,14 @@ impl Inner {
         let mut fresh = Vec::new();
         for want in wants {
             let key = want.key();
-            let saved = self.store.page(account, &key).ok().flatten();
-            if saved.is_none_or(|p| now().saturating_sub(p.fetched_at) >= max_age) {
+            let stale = max_age == 0
+                || self
+                    .store
+                    .page_time(account, &key)
+                    .ok()
+                    .flatten()
+                    .is_none_or(|fetched_at| now().saturating_sub(fetched_at) >= max_age);
+            if stale {
                 fresh.push((key, want));
             }
         }
@@ -409,19 +421,19 @@ impl Inner {
                 let mut path = path.clone();
                 let pages = if matches!(job.want, Want::One(_)) { 1 } else { MAX_PAGES };
                 for n in 1..=pages {
-                    let key = if n == 1 { key.clone() } else { format!("{key}#{n}") };
-                    let saved = self.store.page(job.account, &key).map_err(local)?;
+                    let page_key = if n == 1 { key.clone() } else { format!("{key}#{n}") };
+                    let saved = self.store.page(job.account, &page_key).map_err(local)?;
                     let etag = saved.as_ref().and_then(|p| p.etag.as_deref());
                     let next = match client.fetch(&path, FULL, etag) {
                         Err(ApiError::NotFound) if n == 1 => {
                             if let Some(empty) = empty_on_404(&path) {
-                                return self.keep(job, saved.is_some(), &key, empty, (None, None));
+                                return self.keep(job, saved.is_some(), &page_key, empty, (None, None));
                             }
                             return Err(ApiError::NotFound);
                         }
                         Err(e) => return Err(e),
                         Ok(Fetched::Unchanged { .. }) => {
-                            self.store.touch_page(job.account, &key).map_err(local)?;
+                            self.store.touch_page(job.account, &page_key).map_err(local)?;
                             saved.and_then(|p| p.next)
                         }
                         Ok(Fetched::New(page)) => {
@@ -432,7 +444,7 @@ impl Inner {
                             let body = if empty { "[]" } else { &page.body };
                             let body = if on { "true" } else { body };
                             self.follow_issue(client, job.account, &path, body);
-                            self.keep(job, saved.is_some(), &key, body, about)?;
+                            self.keep(job, saved.is_some(), &page_key, body, about)?;
                             self.keep_traffic(job.account, &path, body);
                             page.next
                         }
@@ -668,5 +680,47 @@ mod tests {
         let state = inner.state();
         let tracked: Vec<_> = state.point_prefetch.iter().map(|(_, k)| k.as_str()).collect();
         assert_eq!(tracked, vec!["/repos/acme/two"]);
+    }
+
+    #[test]
+    fn rest_pagination_prunes_stale_tail_pages_after_page_two() {
+        use github::{
+            auth::{Tokens, now},
+            models::User,
+            vault::{MemoryVault, Vault},
+        };
+
+        let github = testkit::FakeGitHub::start();
+        let access = github.add_user(1, "ana");
+        let vault = Arc::new(MemoryVault::default());
+        vault
+            .save(1, &Tokens { access, refresh: None, expires_at: Some(now() + 9999), scopes: String::new() })
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(store::Store::open(&dir.path().join("oxel.db")).unwrap());
+        store.save_account(&User { id: 1, login: "ana".into(), ..Default::default() }).unwrap();
+
+        let p1 = "/repos/acme/one/tags?per_page=100";
+        let p2 = "/repos/acme/one/tags?per_page=100&page=2";
+        // Pre-seed a stale 3rd page as if the list previously had 3 pages.
+        store.save_page(1, &format!("{p1}#3"), r#"[{"name":"old"}]"#, None, None).unwrap();
+        let link = format!("<{}{p2}>; rel=\"next\"", github.url());
+        github.set_with_headers(p1, serde_json::json!([{"name":"v2"}]), &[("link", &link)]);
+        github.set(p2, serde_json::json!([{"name":"v1"}]));
+
+        let mut config = crate::Config::new(dir.path().into());
+        config.api = github.url();
+        config.web = github.url();
+        let engine = crate::Engine::start(store.clone(), vault, config);
+        let changes = store.changes();
+        engine.want(1, Want::Rest(p1.into()), Priority::Now, 0);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while store.page(1, &format!("{p1}#3")).unwrap().is_some() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "stale #3 tail page was not pruned");
+            let _ = changes.recv_blocking();
+        }
+        assert!(store.page(1, &format!("{p1}#2")).unwrap().is_some());
     }
 }

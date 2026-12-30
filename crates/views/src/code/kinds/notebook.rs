@@ -162,20 +162,22 @@ impl Shown {
                 div().child(
                     ui::guards_horizontal_scroll(
                         div()
-                            .id("cell-box")
+                            .id(("cell-box", draw.order as usize))
                             .w_full()
+                            .flex()
                             .px(px(12.))
                             .py(px(if code { 10. } else { 6. }))
                             .rounded(px(6.))
                             .when(code, |d| d.bg(color(p.bg_muted)).border_1().border_color(color(p.border_muted)))
                             .when(error, |d| d.bg(color(p.bg_danger_muted)))
-                            .overflow_x_scroll(),
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis(),
                     )
                     .font_family(look.code_font.clone())
                     .text_size(look.code_size)
                     .line_height(look.code_size * 1.5)
                     .whitespace_nowrap()
-                    .child(rich),
+                    .child(div().flex_none().min_w_full().child(rich)),
                 )
             }
             Shown::Picture(image, w, h) => {

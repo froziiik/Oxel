@@ -35,6 +35,7 @@ pub struct PackagePage {
     filter: &'static str,
     shown: Vec<usize>,
     readme: Vec<Block>,
+    readme_source: Option<(String, u64)>,
     folds: HashSet<Fold>,
     list: ListState,
     focus: FocusHandle,
@@ -70,6 +71,7 @@ impl PackagePage {
             filter: "All",
             shown: vec![],
             readme: vec![],
+            readme_source: None,
             folds: HashSet::new(),
             list: ListState::new(0, ListAlignment::Top, px(500.)),
             focus: cx.focus_handle(),
@@ -110,20 +112,30 @@ impl PackagePage {
             self.deleted = hub.store.list(account, &want.key()).ok().flatten().unwrap_or_default();
             self.deleted.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at));
         }
-        self.readme.clear();
+        let mut readme_changed = false;
         if let Some(repo) = self.package.as_ref().and_then(|p| p.repository.as_ref()) {
             let want = code::readme(&repo.full_name, "");
             self.requests.ask(account, want.clone(), Priority::Now, 60, cx);
-            let place = FilePlace::new(&repo.full_name, "", "README.md");
-            self.readme = hub
-                .store
-                .page(account, &want.key())
-                .ok()
-                .flatten()
-                .map(|page| render::html::parse_at(&page.body, Some(&place)))
-                .unwrap_or_default();
+            let key = want.key();
+            let saved = hub.store.page(account, &key).ok().flatten();
+            let next_source = saved.as_ref().map(|page| {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut h = DefaultHasher::new();
+                page.body.hash(&mut h);
+                (key.clone(), h.finish())
+            });
+            if next_source != self.readme_source {
+                self.readme_source = next_source;
+                let place = FilePlace::new(&repo.full_name, "", "README.md");
+                self.readme = saved.map(|page| render::html::parse_at(&page.body, Some(&place))).unwrap_or_default();
+                readme_changed = true;
+            }
+        } else if !self.readme.is_empty() {
+            self.readme.clear();
+            self.readme_source = None;
+            readme_changed = true;
         }
-        self.arrange();
+        self.arrange(readme_changed);
         self.watch(cx);
     }
 
@@ -140,8 +152,8 @@ impl PackagePage {
         if self.filter == "Deleted" { &self.deleted } else { &self.versions }
     }
 
-    fn arrange(&mut self) {
-        self.shown = self
+    fn arrange(&mut self, readme_changed: bool) {
+        let shown: Vec<usize> = self
             .listed()
             .iter()
             .enumerate()
@@ -152,9 +164,17 @@ impl PackagePage {
             })
             .map(|(i, _)| i)
             .collect();
-        let at = self.list.logical_scroll_top();
-        self.list.reset(2 + self.shown.len() + self.readme.len());
-        self.list.scroll_to(at);
+        let old_count = self.list.item_count();
+        let new_count = 2 + shown.len() + self.readme.len();
+        let versions_changed = shown != self.shown;
+        self.shown = shown;
+        if old_count == 0 {
+            self.list.reset(new_count);
+        } else if versions_changed || readme_changed || old_count != new_count {
+            let prefix = if versions_changed { 1 } else { 1 + self.shown.len() };
+            let prefix = prefix.min(old_count).min(new_count);
+            self.list.splice(prefix..old_count, new_count - prefix);
+        }
     }
 
     fn details(&self, p: &Package, cx: &Context<Self>) -> Div {
@@ -254,7 +274,7 @@ impl PackagePage {
             bar = bar.child(Button::new(filter).small().label(filter).selected(self.filter == filter).on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.filter = filter;
-                    this.arrange();
+                    this.arrange(false);
                     cx.notify();
                 }),
             ));

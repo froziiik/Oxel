@@ -98,7 +98,16 @@ impl ForksPage {
             let line = hstack(0.).w_full().h(px(ROW)).justify_center().border_t_1().border_color(color(p.border_muted));
             return line.child(button).into_any_element();
         };
-        let number = |icon, n: u64| hstack(4.).child(octicon(icon, p.fg_muted).size(px(12.))).child(format_count(n));
+        let stat = |kind: &'static str, icon, n: u64, what: &'static str, route: Route| {
+            let el = hstack(4.)
+                .id(SharedString::from(format!("fork-{i}-{kind}")))
+                .aria_label(format!("{n} {what}"))
+                .child(octicon(icon, p.fg_muted).size(px(12.)))
+                .child(format_count(n));
+            leads_to(el, self.account, route)
+                .hover(|s| s.text_color(color(p.fg_link)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
         let pushed = fork.pushed_at.as_deref().map(|at| format!("Updated {}", time::ago(at, now)));
         let row = hstack(12.).id(i).aria_label(fork.full_name.clone());
         leads_to(row, self.account, Route::Repo(fork.full_name.clone()))
@@ -121,8 +130,20 @@ impl ForksPage {
                         hstack(16.)
                             .text_size(px(12.))
                             .text_color(color(p.fg_muted))
-                            .child(number(Octicon::Star, fork.stargazers_count))
-                            .child(number(Octicon::RepoForked, fork.forks_count))
+                            .child(stat(
+                                "stars",
+                                Octicon::Star,
+                                fork.stargazers_count,
+                                "stars",
+                                Route::Stargazers(fork.full_name.clone()),
+                            ))
+                            .child(stat(
+                                "forks",
+                                Octicon::RepoForked,
+                                fork.forks_count,
+                                "forks",
+                                Route::Forks(fork.full_name.clone()),
+                            ))
                             .children(pushed),
                     ),
             )

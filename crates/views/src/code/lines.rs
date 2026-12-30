@@ -19,8 +19,6 @@ use crate::{bits::grouped, diff_look, hub};
 const CUT: usize = 2_000;
 /// An opened line is drawn in parts of so many letters.
 const PART: usize = 10_000;
-/// Whether lines wrap, for all files.
-const WRAP: &str = "wrap_lines";
 
 /// One row: a line, or a part of a very long one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +82,7 @@ pub(super) struct Sheet {
 
 impl Sheet {
     pub fn new(cx: &App) -> Self {
-        let wrap = hub(cx).read(cx).store.setting(WRAP).ok().flatten().unwrap_or(false);
+        let wrap = hub(cx).read(cx).settings.code.wrap_lines;
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         Self {
             wrap,
@@ -245,6 +243,18 @@ impl FileView {
         (text, marks.unwrap_or_default().into_iter().map(paint).collect())
     }
 
+    pub(super) fn sync_wrap(&mut self, cx: &mut Context<Self>) {
+        let wrap = hub(cx).read(cx).settings.code.wrap_lines;
+        if self.sheet.wrap == wrap {
+            return;
+        }
+        if !wrap && !self.sheet.opened.is_empty() {
+            self.sheet.opened.clear();
+            self.sheet.arrange(&self.lines);
+        }
+        self.sheet.set_wrap(wrap, line_height(cx));
+    }
+
     pub(super) fn toggle_wrap(&mut self, cx: &mut Context<Self>) {
         let wrap = !self.sheet.wrap;
         if !wrap && !self.sheet.opened.is_empty() {
@@ -253,7 +263,7 @@ impl FileView {
             self.sheet.arrange(&self.lines);
         }
         self.sheet.set_wrap(wrap, line_height(cx));
-        let _ = hub(cx).read(cx).store.set_setting(WRAP, &wrap);
+        hub(cx).clone().update(cx, |hub, cx| hub.set(&["code", "wrap_lines"], wrap, cx));
         cx.notify();
     }
 

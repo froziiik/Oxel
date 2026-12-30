@@ -114,7 +114,14 @@ impl Opened {
             .with_width_from_item(widest)
             .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
             .h(px(LINE * text.lines.len().min(MOST) as f32));
-        let boxed = div().py(px(8.)).rounded(px(6.)).border_1().border_color(color(p.border_muted));
+        let boxed = ui::guards_horizontal_scroll(
+            div()
+                .id(SharedString::from(format!("{id}-box")))
+                .py(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(color(p.border_muted)),
+        );
         let boxed = boxed.bg(color(p.bg_muted)).font_family(font).text_size(px(12.)).line_height(px(LINE));
         vstack(4.).child(head.child(copy)).child(boxed.overflow_hidden().child(rows))
     }

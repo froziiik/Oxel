@@ -17,8 +17,8 @@ impl ThreadPage {
     pub(super) fn set_show_notes(&mut self, show: bool, cx: &mut Context<Self>) {
         if let Some(state) = &mut self.files {
             state.show_notes = show;
-            let _ = hub(cx).read(cx).store.set_setting("diff_marks", &show);
         }
+        hub(cx).clone().update(cx, |hub, cx| hub.set(&["diff", "check_marks"], show, cx));
         self.arrange_files(cx);
     }
 

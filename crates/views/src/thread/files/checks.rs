@@ -262,6 +262,24 @@ fn lock_file_starts_closed_and_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn disabling_collapse_generated_shows_lock_file_lines_immediately(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let window = open_page(dir.path(), cx);
+
+    cx.update(|cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["diff", "collapse_generated"], false, cx)));
+    cx.run_until_parked();
+
+    window
+        .update(cx, |page, _, _| {
+            let files = page.files.as_ref().unwrap();
+            let lock = files.files.iter().position(|f| f.info.filename == "Cargo.lock").unwrap();
+            assert!(!files.rows.contains(&FileRow::Closed(lock)));
+            assert!(files.rows.iter().any(|r| matches!(r, FileRow::Line(f, _) if *f == lock)));
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn show_whole_file_widens_diff_and_keeps_comment_limits(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let window = open_page(dir.path(), cx);

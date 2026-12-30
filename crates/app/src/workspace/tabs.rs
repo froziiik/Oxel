@@ -152,6 +152,7 @@ impl Workspace {
                         .build(window, cx)
                 }),
                 false => d
+                    .cursor_pointer()
                     .hover(|s| s.bg(color(p.control_transparent_bg_hover)))
                     .active(|s| s.bg(color(p.control_transparent_bg_active)))
                     .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
@@ -224,6 +225,7 @@ impl Workspace {
             .items_center()
             .justify_center()
             .rounded(px(6.))
+            .cursor_pointer()
             .when(!active, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
             .hover(|s| s.bg(color(p.control_transparent_bg_active)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -256,6 +258,7 @@ impl Workspace {
             .gap(px(8.))
             .overflow_hidden()
             .rounded(px(8.))
+            .cursor_pointer()
             .text_color(color(if active { p.fg_default } else { p.fg_muted }))
             .when(!active, |d| d.hover(|s| s.bg(color(p.control_transparent_bg_hover)).text_color(color(p.fg_default))))
             .on_mouse_down(
@@ -478,7 +481,8 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(2.))
-                            .overflow_x_scroll(),
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis(),
                     )
                     .track_scroll(&self.strip)
                     .children(tabs),

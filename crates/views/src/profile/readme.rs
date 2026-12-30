@@ -7,7 +7,7 @@ use github::profile::Profile;
 use gpui_kit::{prelude::*, *};
 use render::links::FilePlace;
 use sync::{Want, code, profile as wants};
-use ui::{ActiveLook, Button, ButtonVariants, Octicon, color};
+use ui::{ActiveLook, Button, ButtonVariants, Octicon, color, octicon};
 
 use super::ProfilePage;
 use crate::{
@@ -28,7 +28,16 @@ pub(super) fn readme_want(login: &str, is_org: bool) -> (Want, FilePlace) {
 }
 
 impl ProfilePage {
+    pub(super) fn toggle_readme(&mut self, cx: &mut Context<Self>) {
+        self.readme_expanded = !self.readme_expanded;
+        self.arrange(cx);
+    }
+
     pub(super) fn reload_readme(&mut self, cx: &App) {
+        if hub(cx).read(cx).settings.profile.readme == settings::ReadmeDisplay::Hide {
+            self.readme.clear();
+            return;
+        }
         let (want, place) = readme_want(&self.login, self.is_org());
         let saved = hub(cx).read(cx).store.page(self.account, &want.key()).ok().flatten();
         // A 404 is cached as an empty string via `empty_on_404`; treat that as no README.
@@ -38,8 +47,10 @@ impl ProfilePage {
             .unwrap_or_default();
     }
 
-    pub(super) fn readme_head(&self, profile: &Profile, cx: &App) -> AnyElement {
+    pub(super) fn readme_head(&self, profile: &Profile, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.palette();
+        let collapsible = hub(cx).read(cx).settings.profile.readme == settings::ReadmeDisplay::Collapsed;
+        let collapsed = collapsible && !self.readme_expanded;
         let from = if profile.is_org() {
             format!("{}/.github / profile/README.md", self.login)
         } else {
@@ -59,19 +70,37 @@ impl ProfilePage {
                     hub(cx).clone().update(cx, |hub, cx| hub.open(account, route, e.modifiers().secondary(cx), cx));
                 })
         });
-        hstack(6.)
+        let title = if collapsible {
+            let chevron = if collapsed { Octicon::ChevronRight } else { Octicon::ChevronDown };
+            let label = if collapsed { format!("Show {from}") } else { format!("Collapse {from}") };
+            hstack(6.)
+                .id("toggle-profile-readme")
+                .role(Role::Button)
+                .aria_label(label)
+                .flex_1()
+                .min_w_0()
+                .cursor_pointer()
+                .hover(|s| s.text_color(color(p.fg_link)))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_readme(cx)))
+                .child(octicon(chevron, p.fg_muted).size(px(14.)))
+                .child(div().flex_1().min_w_0().truncate().child(from))
+                .into_any_element()
+        } else {
+            div().flex_1().min_w_0().truncate().child(from).into_any_element()
+        };
+        let header = hstack(6.)
             .px(px(24.))
             .pt(px(14.))
-            .pb(px(12.))
-            .rounded_t(px(6.))
+            .pb(px(if collapsed { 14. } else { 12. }))
             .border_1()
-            .border_b_0()
             .border_color(color(p.border_default))
+            .when(collapsed, |d| d.rounded(px(6.)))
+            .when(!collapsed, |d| d.rounded_t(px(6.)).border_b_0())
             .text_size(px(12.))
             .font_family(cx.look().code_font.clone())
-            .child(div().flex_1().min_w_0().truncate().child(from))
-            .children(edit)
-            .into_any_element()
+            .child(title)
+            .children(edit);
+        div().when(collapsed, |d| d.pb(px(24.))).child(header).into_any_element()
     }
 
     pub(super) fn readme_block(

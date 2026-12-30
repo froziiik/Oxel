@@ -781,7 +781,18 @@ impl Feed {
                             language_dot(&lang.name, lang.hex().unwrap_or_else(|| language_color(&lang.name)))
                         }),
                     )
-                    .child(hstack(4.).child(octicon(Octicon::Star, p.fg_muted)).child(format_count(stars))),
+                    .child(
+                        leads_to(
+                            hstack(4.)
+                                .id(("feed-card-stars", id_seed))
+                                .aria_label(format!("{stars} stars"))
+                                .child(octicon(Octicon::Star, p.fg_muted))
+                                .child(format_count(stars)),
+                            self.account,
+                            Route::Stargazers(name.clone()),
+                        )
+                        .hover(|s| s.text_color(color(p.fg_link))),
+                    ),
             )
             .into_any_element()
     }

@@ -1,5 +1,6 @@
 //! The window: tabs in the title bar, a header like github.com's, and the open page.
 
+mod account_menu;
 mod first;
 mod header;
 mod menu;
@@ -586,6 +587,7 @@ pub struct Workspace {
     cycling_with_ctrl: bool,
     closed: Vec<Closed>,
     images: Entity<RecentImages>,
+    animate_images: bool,
     /// Shown instead of the page while signing in.
     sign_in: Option<Entity<SignInView>>,
     /// The user asked for another account, as opposed to having none.
@@ -693,11 +695,14 @@ impl Workspace {
             }
         }
 
-        cx.subscribe_in(&hub, window, |this, _, event: &views::LinkPreview, window, cx| {
+        cx.subscribe_in(&hub, window, |this, hub, event: &views::LinkPreview, window, cx| {
             if event.window != window.window_handle().window_id() {
                 return;
             }
             if event.hovered {
+                if !hub.read(cx).settings.view.link_addresses {
+                    return;
+                }
                 this.link_preview = Some(event.url.chars().take(512).collect::<String>().into());
             } else if this.link_preview.as_deref().is_some_and(|current| event.url.starts_with(current)) {
                 this.link_preview = None;
@@ -757,7 +762,28 @@ impl Workspace {
                 this.refresh_offline_time(cx);
                 cx.notify();
             }
-            Change::Image(_) | Change::Inbox(_) | Change::Transfers => cx.notify(),
+            Change::Image(url) => {
+                let paths: Vec<_> = {
+                    let hub = views::hub(cx).read(cx);
+                    hub.accounts.iter().filter_map(|a| hub.engine.known_image(a.id, url)).collect()
+                };
+                if !paths.is_empty() {
+                    this.images.update(cx, |images, cx| {
+                        for path in paths {
+                            images.forget(path, window, cx);
+                        }
+                    });
+                }
+                // Workspace chrome only renders the signed-in accounts' avatars.
+                let base = url.split('?').next().unwrap_or(url);
+                let is_account_avatar = views::hub(cx).read(cx).accounts.iter().any(|a| {
+                    !a.avatar_url.is_empty() && a.avatar_url.split('?').next().unwrap_or(&a.avatar_url) == base
+                });
+                if is_account_avatar {
+                    cx.notify();
+                }
+            }
+            Change::Inbox(_) | Change::Transfers => cx.notify(),
             // The numbers next to "Issues" and the like, and the viewer's own status in the header.
             Change::Page(account, key) => {
                 if let Some(tab) = this.tabs.get(this.active)
@@ -789,6 +815,13 @@ impl Workspace {
             let settings = hub.read(cx).settings.clone();
             ui::theme::apply(crate::look(&settings, cx), window.appearance(), cx);
             this.follow_first(true, window, cx);
+            if !settings.view.link_addresses {
+                this.link_preview = None;
+            }
+            if this.animate_images != settings.view.animate_images {
+                this.animate_images = settings.view.animate_images;
+                this.images.update(cx, |cache, cx| cache.clear(window, cx));
+            }
             window.refresh();
             cx.notify();
         })
@@ -840,6 +873,7 @@ impl Workspace {
             cycling_with_ctrl: false,
             closed: vec![],
             images,
+            animate_images: hub.read(cx).settings.view.animate_images,
             sign_in: None,
             adding: false,
             palette: None,
@@ -1872,6 +1906,35 @@ impl Workspace {
         self.show(tab_index, window, cx);
     }
 
+    /// Applies the user's preferred landing tab when navigating to a profile or pull request from another page.
+    fn apply_default_tab(route: Route, current: &Route, has_mark: bool, settings: &settings::Settings) -> Route {
+        if has_mark {
+            return route;
+        }
+        match route {
+            Route::Profile { login, tab: ProfileTab::Overview }
+                if settings.profile.default_tab == settings::ProfileDefaultTab::Repositories =>
+            {
+                let on_same_profile =
+                    matches!(current, Route::Profile { login: cur, .. } if cur.eq_ignore_ascii_case(&login));
+                let tab = if on_same_profile { ProfileTab::Overview } else { ProfileTab::Repositories };
+                Route::Profile { login, tab }
+            }
+            Route::Pull { repo, number, tab: views::PullTab::Conversation }
+                if settings.pulls.default_tab == settings::PullDefaultTab::Files =>
+            {
+                let on_same_pull = matches!(
+                    current,
+                    Route::Pull { repo: cur_repo, number: cur_num, .. }
+                        if cur_repo.eq_ignore_ascii_case(&repo) && *cur_num == number
+                );
+                let tab = if on_same_pull { views::PullTab::Conversation } else { views::PullTab::Files };
+                Route::Pull { repo, number, tab }
+            }
+            other => other,
+        }
+    }
+
     /// Goes somewhere the way a browser does: in this tab, with a way back.
     fn open(&mut self, place: Place, how: How, window: &mut Window, cx: &mut Context<Self>) {
         // A link to a comment is a link to its page, and something to do there.
@@ -1908,6 +1971,7 @@ impl Workspace {
         }
         let s = &hub(cx).read(cx).settings;
         let (first_opens, inbox_opens) = (s.tabs.first_opens, s.inbox.opens);
+        place.route = Self::apply_default_tab(place.route, &self.tabs[self.active].place.route, mark.is_some(), s);
         let pinned = (self.active == 0).then_some(&self.first.route);
         let how_now =
             how_to_get(how, pinned, &self.tabs[self.active].place.route, &place.route, first_opens, inbox_opens);
@@ -2444,8 +2508,11 @@ impl Render for Workspace {
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let horizontal_child = ui::take_horizontal_scroll(window, cx);
-                let settings = hub(cx).read(cx).settings.clone();
-                let enabled = settings.tabs.swipe && swipe::system_swipe_enabled() && !this.overlays_open(window, cx);
+                let (tabs_swipe, header_mode) = {
+                    let s = &hub(cx).read(cx).settings;
+                    (s.tabs.swipe, s.view.header)
+                };
+                let enabled = tabs_swipe && swipe::system_swipe_enabled() && !this.overlays_open(window, cx);
                 let (can_back, can_forward) =
                     (!this.tabs[this.active].back.is_empty(), !this.tabs[this.active].forward.is_empty());
                 let prev = this.swipe.indicator();
@@ -2462,7 +2529,7 @@ impl Render for Workspace {
                     this.step(matches!(dir, swipe::SwipeStep::Forward), window, cx);
                     return;
                 }
-                if settings.view.header == settings::Header::Scrolls
+                if header_mode == settings::Header::Scrolls
                     && this.sign_in.is_none()
                     && !this.overlays_open(window, cx)
                     && let Some(top) = this.tabs[this.active].page.as_ref().and_then(|p| p.scroll_top(cx))
@@ -3302,6 +3369,34 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn link_addresses_can_be_turned_off(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let window = with_tabs(cx, dir.path(), &[]);
+        let point = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    let window = window.window_handle().window_id();
+                    let url = "https://github.com/acme/rocket".into();
+                    hub(cx).clone().update(cx, |_, cx| cx.emit(views::LinkPreview { window, url, hovered: true }));
+                })
+                .unwrap();
+            cx.run_until_parked();
+            window.update(cx, |this, _, _| this.link_preview.is_some()).unwrap()
+        };
+        assert!(point(cx));
+        cx.update(|cx| {
+            hub(cx).clone().update(cx, |h, cx| {
+                h.settings.view.link_addresses = false;
+                cx.emit(SettingsChanged);
+            });
+        });
+        cx.run_until_parked();
+        // The one on screen goes, and no new one comes.
+        assert!(window.update(cx, |this, _, _| this.link_preview.is_none()).unwrap());
+        assert!(!point(cx));
+    }
+
+    #[gpui_kit::test]
     fn home_repo_issue_and_back_stay_in_one_tab(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let window = with_tabs(cx, dir.path(), &[]);
@@ -3623,9 +3718,10 @@ mod tests {
         cx.run_until_parked();
         window
             .update(cx, |this, _, cx| {
+                assert_eq!(hub(cx).read(cx).settings.view.header, settings::Header::Stays);
+                hub(cx).clone().update(cx, |h, _| h.settings.view.header = settings::Header::Scrolls);
                 this.header_hide = 40.;
                 this.header_tab = this.tabs[this.active].id;
-                assert_eq!(hub(cx).read(cx).settings.view.header, settings::Header::Scrolls);
                 hub(cx).clone().update(cx, |h, _| h.settings.view.header = settings::Header::Stays);
             })
             .unwrap();
@@ -3636,5 +3732,54 @@ mod tests {
                 assert_eq!(this.header_hide, 0., "stays mode resets hidden header");
             })
             .unwrap();
+    }
+
+    #[test]
+    fn profile_default_tab_applies_on_entry_but_allows_switching_back_to_overview() {
+        let mut settings = settings::Settings::default();
+        assert_eq!(
+            Workspace::apply_default_tab(Route::profile("mona"), &Route::Home, false, &settings),
+            Route::Profile { login: "mona".into(), tab: ProfileTab::Overview }
+        );
+        settings.profile.default_tab = settings::ProfileDefaultTab::Repositories;
+        assert_eq!(
+            Workspace::apply_default_tab(Route::profile("mona"), &Route::Home, false, &settings),
+            Route::Profile { login: "mona".into(), tab: ProfileTab::Repositories }
+        );
+        // Switching back to Overview while already on that profile stays on Overview.
+        let on_repos = Route::Profile { login: "Mona".into(), tab: ProfileTab::Repositories };
+        assert_eq!(
+            Workspace::apply_default_tab(Route::profile("mona"), &on_repos, false, &settings),
+            Route::Profile { login: "mona".into(), tab: ProfileTab::Overview }
+        );
+        // Explicit non-overview tabs are preserved.
+        let stars = Route::Profile { login: "mona".into(), tab: ProfileTab::Stars };
+        assert_eq!(Workspace::apply_default_tab(stars.clone(), &Route::Home, false, &settings), stars);
+    }
+
+    #[test]
+    fn pulls_default_tab_applies_on_entry_and_preserves_marks_and_switches() {
+        let mut settings = settings::Settings::default();
+        let pr = Route::pull("acme/rocket", 42);
+        assert_eq!(
+            Workspace::apply_default_tab(pr.clone(), &Route::Home, false, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Conversation }
+        );
+        settings.pulls.default_tab = settings::PullDefaultTab::Files;
+        assert_eq!(
+            Workspace::apply_default_tab(pr.clone(), &Route::Home, false, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Files }
+        );
+        // Comment marks keep Conversation so jumping to a comment lands on it.
+        assert_eq!(
+            Workspace::apply_default_tab(pr.clone(), &Route::Home, true, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Conversation }
+        );
+        // Switching back to Conversation on the same PR stays on Conversation.
+        let on_files = Route::Pull { repo: "Acme/Rocket".into(), number: 42, tab: views::PullTab::Files };
+        assert_eq!(
+            Workspace::apply_default_tab(pr, &on_files, false, &settings),
+            Route::Pull { repo: "acme/rocket".into(), number: 42, tab: views::PullTab::Conversation }
+        );
     }
 }

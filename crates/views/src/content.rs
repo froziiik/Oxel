@@ -1,6 +1,11 @@
 //! Draws GitHub's rendered HTML: comments, descriptions, READMEs.
 
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
 
 use gpui_kit::{prelude::*, *};
 use render::{
@@ -382,6 +387,13 @@ impl<'a> Draw<'a> {
     pub fn texts(mut self, block: &Block, cx: &App) -> Vec<(u64, SharedString)> {
         self.read = Some(vec![]);
         self.block(block, None, cx);
+        self.read.unwrap_or_default()
+    }
+
+    /// The text of a single list item as it would be drawn, with its place in the reading order.
+    pub fn list_item_texts(mut self, item: &render::html::ListItem, cx: &App) -> Vec<(u64, SharedString)> {
+        self.read = Some(vec![]);
+        self.blocks(&item.blocks, true, None, cx);
         self.read.unwrap_or_default()
     }
 
@@ -792,6 +804,52 @@ impl<'a> Draw<'a> {
         // Nothing to measure with means nobody will see it.
         let Some(window) = window else { return vec![0.; count] };
         let look = cx.look();
+        let cache_key = {
+            let mut h = DefaultHasher::new();
+            count.hash(&mut h);
+            self.width.to_bits().hash(&mut h);
+            f32::from(look.text_size).to_bits().hash(&mut h);
+            self.scale.to_bits().hash(&mut h);
+            look.ui_font.hash(&mut h);
+            look.code_font.hash(&mut h);
+            rows.len().hash(&mut h);
+            for row in rows {
+                row.len().hash(&mut h);
+                for cell in row {
+                    cell.header.hash(&mut h);
+                    cell.blocks.len().hash(&mut h);
+                    for block in &cell.blocks {
+                        if let Block::Para { text, .. } = block {
+                            text.len().hash(&mut h);
+                            for part in text {
+                                match part {
+                                    Inline::Text(span) => {
+                                        0u8.hash(&mut h);
+                                        span.text.hash(&mut h);
+                                        span.style.code.hash(&mut h);
+                                        span.style.bold.hash(&mut h);
+                                    }
+                                    Inline::Image(img) => {
+                                        1u8.hash(&mut h);
+                                        img.width.map(f32::to_bits).hash(&mut h);
+                                    }
+                                    Inline::Break => 2u8.hash(&mut h),
+                                }
+                            }
+                        } else {
+                            3u8.hash(&mut h);
+                        }
+                    }
+                }
+            }
+            h.finish()
+        };
+        thread_local! {
+            static COLUMN_WIDTHS: RefCell<HashMap<u64, Vec<f32>>> = RefCell::new(HashMap::new());
+        }
+        if let Some(cached) = COLUMN_WIDTHS.with_borrow(|cache| cache.get(&cache_key).cloned()) {
+            return cached;
+        }
         let measure = |span: &Span, header: bool| {
             let family = if span.style.code { look.code_font.clone() } else { look.ui_font.clone() };
             let mut font = font(family);
@@ -830,20 +888,26 @@ impl<'a> Draw<'a> {
         };
         let mut widths: Vec<f32> =
             (0..count).map(|c| rows.iter().filter_map(|r| r.get(c)).map(cell_width).fold(44., f32::max)).collect();
-        if widths.iter().sum::<f32>() <= self.width {
-            return widths;
-        }
-        let (mut left, mut open) = (self.width, (0..count).collect::<Vec<_>>());
-        loop {
-            let share = (left / open.len().max(1) as f32).max(44.);
-            let (fits, wide): (Vec<usize>, Vec<usize>) = open.iter().partition(|&&c| widths[c] <= share);
-            if fits.is_empty() {
-                wide.into_iter().for_each(|c| widths[c] = share);
-                return widths;
+        if widths.iter().sum::<f32>() > self.width {
+            let (mut left, mut open) = (self.width, (0..count).collect::<Vec<_>>());
+            loop {
+                let share = (left / open.len().max(1) as f32).max(44.);
+                let (fits, wide): (Vec<usize>, Vec<usize>) = open.iter().partition(|&&c| widths[c] <= share);
+                if fits.is_empty() {
+                    wide.into_iter().for_each(|c| widths[c] = share);
+                    break;
+                }
+                left -= fits.iter().map(|&c| widths[c]).sum::<f32>();
+                open = wide;
             }
-            left -= fits.iter().map(|&c| widths[c]).sum::<f32>();
-            open = wide;
         }
+        COLUMN_WIDTHS.with_borrow_mut(|cache| {
+            if cache.len() >= 128 {
+                cache.clear();
+            }
+            cache.insert(cache_key, widths.clone());
+        });
+        widths
     }
 
     fn table(&mut self, rows: &[Vec<Cell>], window: Option<&Window>, cx: &App) -> AnyElement {
@@ -883,9 +947,53 @@ impl<'a> Draw<'a> {
                 div().flex().when(y > 0 && y % 2 == 0, |d| d.bg(color(p.bg_muted))).children(cells)
             })
             .collect();
-        ui::guards_horizontal_scroll(div().id(("table", id)).w_full().overflow_x_scroll())
+        ui::guards_horizontal_scroll(div().id(("table", id)).w_full().overflow_x_scroll().restrict_scroll_to_axis())
             .child(div().w(px(total + 1.)).border_t_1().border_l_1().border_color(border).children(rows))
             .into_any_element()
+    }
+
+    fn list_item_row(
+        &mut self,
+        start: Option<u32>,
+        list: usize,
+        i: usize,
+        item: &render::html::ListItem,
+        window: Option<&Window>,
+        cx: &App,
+    ) -> AnyElement {
+        let index = self.boxes;
+        let mark = match (item.task, start) {
+            (Some(done), _) => self.task_box(done, cx),
+            (None, Some(start)) => div().child(format!("{}.", u64::from(start) + i as u64)).into_any_element(),
+            (None, None) => div().child("•").into_any_element(),
+        };
+        let content = self.blocks(&item.blocks, true, window, cx);
+        let row = div()
+            .flex()
+            .w_full()
+            .child(div().w(px(28. * self.scale)).flex_none().pr(px(8.)).flex().justify_end().child(mark))
+            .child(div().flex_1().min_w_0().children(content));
+        match self.tick.clone().filter(|_| item.task.is_some()) {
+            Some(tick) => self.movable(row, DraggedTask { doc: self.doc, list, index }, tick, cx).into_any_element(),
+            None => row.into_any_element(),
+        }
+    }
+
+    /// Draws one top-level item of a `Block::List` as its own virtual list row.
+    pub fn list_item(
+        &mut self,
+        start: Option<u32>,
+        i: usize,
+        item: &render::html::ListItem,
+        window: Option<&Window>,
+        cx: &App,
+    ) -> AnyElement {
+        let list = self.boxes;
+        let drawn = self.list_item_row(start, list, i, item, window, cx);
+        if self.scale == 1. {
+            return drawn;
+        }
+        div().w_full().min_w_0().text_size(cx.look().text_size * self.scale).child(drawn).into_any_element()
     }
 
     fn list(
@@ -896,30 +1004,8 @@ impl<'a> Draw<'a> {
         cx: &App,
     ) -> AnyElement {
         let list = self.boxes;
-        let items: Vec<_> = items
-            .iter()
-            .enumerate()
-            .map(|(i, item)| {
-                let index = self.boxes;
-                let mark = match (item.task, start) {
-                    (Some(done), _) => self.task_box(done, cx),
-                    (None, Some(start)) => div().child(format!("{}.", u64::from(start) + i as u64)).into_any_element(),
-                    (None, None) => div().child("•").into_any_element(),
-                };
-                let content = self.blocks(&item.blocks, true, window, cx);
-                let row = div()
-                    .flex()
-                    .w_full()
-                    .child(div().w(px(28. * self.scale)).flex_none().pr(px(8.)).flex().justify_end().child(mark))
-                    .child(div().flex_1().min_w_0().children(content));
-                match self.tick.clone().filter(|_| item.task.is_some()) {
-                    Some(tick) => {
-                        self.movable(row, DraggedTask { doc: self.doc, list, index }, tick, cx).into_any_element()
-                    }
-                    None => row.into_any_element(),
-                }
-            })
-            .collect();
+        let items: Vec<_> =
+            items.iter().enumerate().map(|(i, item)| self.list_item_row(start, list, i, item, window, cx)).collect();
         div().flex().flex_col().gap(px(4.)).w_full().children(items).into_any_element()
     }
 
@@ -930,7 +1016,7 @@ impl<'a> Draw<'a> {
         let to = task.clone();
         let index = task.index;
         let convert = self.convert.clone().map(|convert| {
-            div().flex_none().invisible().group_hover(group.clone(), |s| s.visible()).child(
+            div().id(("convert-wrap", index)).flex_none().invisible().group_hover(group.clone(), |s| s.visible()).child(
                 crate::bits::icon_button(("convert", index), Octicon::IssueTracks, "Convert to sub-issue", p)
                     .size(px(20.))
                     .on_click(move |_, _, cx| convert(index, cx)),
@@ -995,10 +1081,12 @@ impl<'a> Draw<'a> {
         let code = |d: Stateful<Div>| {
             ui::guards_horizontal_scroll(
                 d.w_full()
+                    .flex()
                     .p(px(16.))
                     .rounded(px(6.))
                     .bg(color(p.bg_muted))
                     .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
                     .font_family(look.code_font.clone())
                     .font_features(look.code_features())
                     .text_size(code_size)
@@ -1024,7 +1112,15 @@ impl<'a> Draw<'a> {
             Block::Code { text, .. } => {
                 let id = self.id();
                 let spans: Vec<_> = text.iter().collect();
-                code(div().id(("code", id))).child(self.text(&spans, true, cx)).into_any_element()
+                code(div().id(("code", id)))
+                    .child(
+                        div()
+                            .debug_selector(|| "code-block-inner".into())
+                            .flex_none()
+                            .min_w_full()
+                            .child(self.text(&spans, true, cx)),
+                    )
+                    .into_any_element()
             }
             Block::Suggestion { removed, added } => {
                 let id = self.id();
@@ -1060,6 +1156,7 @@ impl<'a> Draw<'a> {
                                 .w_full()
                                 .flex()
                                 .overflow_x_scroll()
+                                .restrict_scroll_to_axis()
                                 .font_family(look.code_font.clone())
                                 .font_features(look.code_features())
                                 .text_size(code_size)
@@ -1267,5 +1364,61 @@ mod tests {
             assert_eq!(shown(&draw().text(&spans, false, cx)), expected);
             assert_eq!(shown(&draw().text(&spans, true, cx)), [pair("T-5", "https://c.d")], "in a block of code");
         });
+    }
+
+    struct CodeBlockView {
+        block: Block,
+    }
+
+    impl Render for CodeBlockView {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let folds = HashSet::new();
+            let mut draw = Draw::new(1, 1, &folds, Rc::new(|_, _, _| {}), 300.);
+            div().size_full().child(draw.block(&self.block, Some(window), cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn code_blocks_scroll_horizontally_and_ignore_vertical_wheel(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        crate::code::testing::install(dir.path(), cx);
+        let long_line = "let value = ".to_string() + &"x".repeat(200) + ";";
+        let html = format!("<pre><code>{long_line}</code></pre>");
+        let block = render::html::parse(&html).into_iter().next().unwrap();
+        let handle = cx.open_window(size(px(300.), px(200.)), |_, _| CodeBlockView { block });
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.run_until_parked();
+
+        let initial = vcx.debug_bounds("code-block-inner").unwrap();
+        assert!(initial.size.width > px(300.), "code line must exceed container width: {:?}", initial.size.width);
+
+        // Vertical scroll must NOT move the code block sideways.
+        vcx.simulate_event(ScrollEvent {
+            position: point(px(150.), px(24.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+        let after_vertical = vcx.debug_bounds("code-block-inner").unwrap();
+        assert_eq!(after_vertical.origin.x, initial.origin.x, "vertical scroll hijacked horizontal offset");
+
+        // Horizontal scroll MUST shift the inner content left and guard window swipe.
+        vcx.simulate_event(ScrollEvent {
+            position: point(px(150.), px(24.)),
+            delta: ScrollDelta::Pixels(point(px(-60.), px(0.))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+        let after_horizontal = vcx.debug_bounds("code-block-inner").unwrap();
+        assert!(
+            after_horizontal.origin.x < initial.origin.x,
+            "horizontal scroll did not move code block: before={:?} after={:?}",
+            initial.origin.x,
+            after_horizontal.origin.x
+        );
+        let guarded = vcx.update(|window, cx| ui::take_horizontal_scroll(window, cx));
+        assert!(guarded, "horizontal scroll over code block must guard window swipe");
     }
 }

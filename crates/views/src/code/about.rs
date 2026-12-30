@@ -37,7 +37,9 @@ impl CodePage {
             .children(self.newest_release(section(false), cx))
             .when(!self.packages.is_empty(), |d| {
                 let route = Route::RepoPackages { repo: self.repo.clone() };
-                let title = leads_to(div().id("repo-packages"), self.account, route).child(subheading("Packages"));
+                let title = leads_to(div().id("repo-packages").aria_label("Packages"), self.account, route)
+                    .hover(|s| s.text_color(color(p.fg_link)))
+                    .child(subheading("Packages"));
                 let login = self.repo.split('/').next().unwrap_or_default();
                 let links = self.packages.iter().take(5).map(|p| crate::packages::link(self.account, login, p, cx));
                 d.child(section(false).child(title).children(links))
@@ -46,7 +48,7 @@ impl CodePage {
                 super::deployments::section(self.account, &self.repo, self.deployed.as_ref(), cx)
                     .map(|there| section(false).child(there)),
             )
-            .children(contributors::section(self.account, &self.contributors, section(false), cx))
+            .children(contributors::section(self.account, &self.repo, &self.contributors, section(false), cx))
             .children(self.written_in(section(false), cx))
     }
 
@@ -94,16 +96,39 @@ impl CodePage {
         });
         let license = info.and_then(|r| r.license.as_ref()).filter(|l| !l.name.is_empty());
         let head = hub(cx).read(cx).repo_head(self.account, &self.repo);
+        let account = self.account;
         let numbers = head.into_iter().flat_map(|head| {
             let count =
                 |n: u64, one: &str, many: &str| format!("{} {}", format_count(n), if n == 1 { one } else { many });
+            let stat = |id: &'static str, icon, label: String, route: Route| {
+                leads_to(
+                    line(icon, label.clone()).id(id).debug_selector(move || id.into()).aria_label(label),
+                    account,
+                    route,
+                )
+                .hover(|s| s.text_color(color(p.fg_link)))
+            };
             [
-                line(Octicon::Star, count(head.stargazer_count, "star", "stars")),
-                line(Octicon::Eye, count(head.watchers.total_count, "watching", "watching")),
-                line(Octicon::RepoForked, count(head.fork_count, "fork", "forks")),
+                stat(
+                    "about-stars",
+                    Octicon::Star,
+                    count(head.stargazer_count, "star", "stars"),
+                    Route::Stargazers(self.repo.clone()),
+                ),
+                stat(
+                    "about-watchers",
+                    Octicon::Eye,
+                    count(head.watchers.total_count, "watching", "watching"),
+                    Route::Watchers(self.repo.clone()),
+                ),
+                stat(
+                    "about-forks",
+                    Octicon::RepoForked,
+                    count(head.fork_count, "fork", "forks"),
+                    Route::Forks(self.repo.clone()),
+                ),
             ]
         });
-        let account = self.account;
         let edit = info.filter(|r| !r.archived && (r.permissions.admin || r.permissions.maintain)).cloned();
         let edit = edit.map(|info| {
             icon_button("edit-about", Octicon::Gear, "Edit repository details", p)
@@ -157,9 +182,12 @@ impl CodePage {
         let title = hstack(8.).child(subheading("Releases")).children((total > 0).then(|| counter(total, p)));
         Some(
             section
-                .child(to_releases("releases", "Releases".into()).child(title))
+                .child(
+                    to_releases("releases", "Releases".into()).hover(|s| s.text_color(color(p.fg_link))).child(title),
+                )
                 .child(
                     to_releases("sidebar-release", format!("Latest release {name}"))
+                        .hover(|s| s.text_color(color(p.fg_link)))
                         .flex()
                         .gap(px(8.))
                         .child(div().pt(px(3.)).child(octicon(Octicon::Tag, p.fg_open)))
@@ -223,6 +251,8 @@ impl CodePage {
 mod tests {
     use core::prelude::v1::test;
 
+    use crate::code::testing;
+
     use super::*;
 
     #[test]
@@ -232,5 +262,46 @@ mod tests {
         assert_eq!(language_query("Objective-C"), "language:Objective-C");
         assert_eq!(language_query("Jupyter Notebook"), "language:\"Jupyter Notebook\"");
         assert_eq!(language_query("Vim Script"), "language:\"Vim Script\"");
+    }
+
+    #[gpui_kit::test]
+    fn about_stars_watchers_and_forks_redirect_to_their_pages(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Route>::new()));
+        cx.update(|cx| {
+            let shared = hub(cx).clone();
+            let opened = opened.clone();
+            cx.subscribe(&shared, move |_, open: &crate::Open, _| {
+                opened.borrow_mut().push(open.place.route.clone());
+            })
+            .detach();
+        });
+        cx.update(|cx| {
+            hub(cx).read(cx).engine.want(1, sync::profile::repo_head("acme/rocket"), sync::Priority::Now, 0);
+        });
+        testing::until(cx, "repo head loaded", |cx| {
+            cx.read(|cx| hub(cx).read(cx).repo_head(1, "acme/rocket").is_some())
+        });
+        let handle = cx.open_window(size(px(1240.), px(860.)), |window, cx| {
+            CodePage::new(1, "acme/rocket".into(), String::new(), String::new(), None, window, cx)
+        });
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        // Wait for repository metadata too so description/topics don't shift the About rows mid-click.
+        testing::until(&mut vcx, "about metadata loaded", |cx| {
+            handle.read_with(cx, |page, _| page.repo_info.is_some()).unwrap()
+        });
+        vcx.run_until_parked();
+
+        for (selector, expected) in [
+            ("about-stars", Route::Stargazers("acme/rocket".into())),
+            ("about-watchers", Route::Watchers("acme/rocket".into())),
+            ("about-forks", Route::Forks("acme/rocket".into())),
+        ] {
+            let bounds = vcx.debug_bounds(selector).unwrap();
+            vcx.simulate_click(bounds.center(), Modifiers::none());
+            vcx.run_until_parked();
+            assert_eq!(opened.borrow().last(), Some(&expected), "clicking {selector}");
+        }
     }
 }

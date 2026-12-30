@@ -481,7 +481,7 @@ impl ArtifactPage {
                 let (lines, count) = (lines.clone(), lines.len());
                 let (muted, code) = (color(p.fg_muted), cx.look().code_font.clone());
                 let widest = lines.iter().enumerate().max_by_key(|(_, l)| l.len()).map(|(i, _)| i);
-                uniform_list("artifact-lines", count, move |range: Range<usize>, _, _| {
+                let list = uniform_list("artifact-lines", count, move |range: Range<usize>, _, _| {
                     let row = |i: usize| {
                         let number = div().flex_none().w(px(56.)).pr(px(16.)).text_color(muted).text_right();
                         div()
@@ -500,7 +500,16 @@ impl ArtifactPage {
                 .py(px(8.))
                 .font_family(code)
                 .text_size(px(12.))
-                .line_height(px(20.))
+                .line_height(px(20.));
+                ui::guards_horizontal_scroll(
+                    div()
+                        .id("artifact-lines-scroll")
+                        .relative()
+                        .size_full()
+                        .child(list)
+                        .child(ui::Scrollbar::vertical(&self.list))
+                        .child(ui::Scrollbar::horizontal(&self.list)),
+                )
                 .into_any_element()
             }
         }

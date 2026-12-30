@@ -666,6 +666,7 @@ impl LocalPage {
             .when(!staged && !conflicted, |d| {
                 d.child(
                     div()
+                        .id(("chg-disc-wrap", ix))
                         .invisible()
                         .group_hover(SharedString::from(format!("chg-g-{ix}")), |s| s.visible())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -845,13 +846,20 @@ impl LocalPage {
         let group = SharedString::from(format!("diff-row-{row}"));
         let words = self.changes.worded.contains(&row).then(|| {
             // Outside the layout, or these rows would be higher than the others.
-            div().absolute().right(px(8.)).top_0().invisible().group_hover(group.clone(), |s| s.visible()).child(
-                Button::new(("words", row))
-                    .xsmall()
-                    .label("Words…")
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, window, cx| this.ask_words(row, window, cx))),
-            )
+            div()
+                .id(("words-wrap", row))
+                .absolute()
+                .right(px(8.))
+                .top_0()
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+                .child(
+                    Button::new(("words", row))
+                        .xsmall()
+                        .label("Words…")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| this.ask_words(row, window, cx))),
+                )
         });
 
         div()

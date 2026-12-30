@@ -55,6 +55,7 @@ impl ThreadPage {
                 cx.listener(|this, _, _, cx| {
                     if let Some(state) = &mut this.files {
                         state.show_tree = !state.show_tree;
+                        state.tree_override = Some(state.show_tree);
                         state.list.remeasure();
                     }
                     cx.notify();

@@ -28,10 +28,11 @@ for f in $(find crates/views/src -name '*.rs' | sort); do echo "$f: $(grep -m1 '
 
 | What | Where |
 |---|---|
-| Link destination preview | `leads_to` in `crates/views/src/bits.rs` emits a window-specific `LinkPreview`. The workspace shows it at the lower left |
+| Link destination preview | `leads_to` in `crates/views/src/bits.rs` emits a window-specific `LinkPreview`. The workspace shows it at the lower left, unless `view.link_addresses` is off |
 | Recording history | `history.record` in local settings, `crates/views/src/history.rs` for capture and the palette action, `crates/app/src/workspace.rs` for the recording generation of a tab |
 | The tabs in the title bar | `crates/app/src/workspace/tabs.rs`, their behavior in `crates/app/src/workspace.rs` |
-| The header with search and account menu | `crates/app/src/workspace/header.rs` |
+| The header with search | `crates/app/src/workspace/header.rs` |
+| The account menu | `crates/app/src/workspace/account_menu.rs` |
 | The menu that slides in from the left | `crates/app/src/workspace/menu.rs` |
 | The row "Code, Issues, Pull requests…" | `crates/views/src/nav.rs` |
 | What opens for an address or a link | `Route::from_url` in `crates/views/src/route.rs` |
@@ -207,7 +208,7 @@ Paths are short: `github` is `crates/github/src/`, `sync` is `crates/sync/src/`,
 | Custom properties | `properties.rs` | `properties.rs` | `repo_settings/properties.rs` | `properties.rs` | |
 | Pages, autolinks | `site.rs` | `site.rs` | `repo_settings/pages.rs`, `repo_settings/autolinks.rs` | `site.rs` | |
 | Copilot | `agents.rs`, `automations.rs`, `spaces.rs` | `agents.rs`, `automations.rs`, `spaces.rs` | `agents/` | `agents.rs`, `automations.rs`, `spaces.rs` | `agents.rs`, `automations.rs`, `spaces.rs` |
-| Profiles, home | `profile.rs`, `star_lists.rs`, `feed.rs`, `account.rs`, `usage.rs` | `profile.rs`, `me.rs`, `account.rs`, `ssh_keys.rs`, `usage.rs`, `star_lists.rs`, `feed/` | `profile.rs`, `profile/{readme,activity,calendar,graph,lists,status,edit,star_lists}.rs`, `home/`, `settings_page/account/`, `settings_page/usage.rs` | `profile.rs`, `star_lists.rs`, `feed.rs`, `account.rs`, `usage.rs` | `profile.rs`, `me.rs`, `account.rs`, `usage.rs`, `star_lists.rs`, `feed.rs` |
+| Profiles, home | `profile.rs`, `star_lists.rs`, `feed.rs`, `account.rs`, `usage.rs` | `profile.rs`, `me.rs`, `account.rs`, `ssh_keys.rs`, `usage.rs`, `star_lists.rs`, `feed/` | `profile.rs`, `profile/{readme,activity,calendar,overview,graph,lists,status,edit,star_lists}.rs`, `home/`, `settings_page/account/`, `settings_page/usage.rs` | `profile.rs`, `star_lists.rs`, `feed.rs`, `account.rs`, `usage.rs` | `profile.rs`, `me.rs`, `account.rs`, `usage.rs`, `star_lists.rs`, `feed.rs` |
 | New repositories, forks | `code.rs`, `models.rs` | `repos.rs` | `repos/` | `repos.rs` | `repos.rs` |
 | Writing text | | `completions.rs`, `replies.rs`, `tasks.rs`, `attachments.rs` | `editor.rs`, `editor/` | `completions.rs`, `rich.rs` | `completions.rs`, `replies.rs`, `tasks.rs`, `attachments.rs` |
 | The way through `gh` | | `gh.rs`, `live.rs` | `refused.rs`, `settings_page/access.rs` | `walled.rs` | `gh.rs`, `live.rs` |
@@ -225,7 +226,7 @@ The program. The package and the binary are called `oxel`.
 | `main.rs` | Startup, environment variables, where files go |
 | `workspace.rs` | The window: tabs, back and forward, which route opens which page |
 | `workspace/first.rs` | The first tab, which doesn't close |
-| `workspace/header.rs`, `menu.rs`, `tabs.rs`, `terminal.rs` | The bar, the side menu, the tabs, Copilot's program in the terminal |
+| `workspace/header.rs`, `account_menu.rs`, `menu.rs`, `tabs.rs`, `terminal.rs` | The bar, the menu behind the user's picture, the side menu, the tabs, Copilot's program in the terminal |
 | `keys.rs` | App shortcuts, VoiceOver, the keyboard shortcuts dialog and the menu bar |
 | `palette/` | Cmd-K. `mod.rs` keys, picking and drawing, `search.rs` the first letters (`>`, `@`, `#`, `/`, `:`, `!`, `$`, `?`) and the groups, `entries.rs` what is read once on opening, `find.rs` matching and marks, `uses.rs` results by use (setting `palette.<account>`), `repository.rs` files, branches and lines |
 | `alerts.rs`, `run_alerts.rs` | Mac alerts for the inbox and for workflow runs |
@@ -400,7 +401,7 @@ Methods of `Repo`, one file per subject. Most have no `//!` line, so:
 
 Pure functions without GPUI: `html.rs` (GitHub's HTML to `Block` and `Inline`), `links.rs` (links to files beside a document), `diff.rs` (diffs, changed words), `tabs.rs` (tab column stops and copy mapping), `reshape.rs` (without whitespace, more
 lines around), `compare.rs` (two versions of a document or table), `paths.rs` (CODEOWNERS, `.gitattributes`), `preview.rs` (Markdown before GitHub's answer),
-`tasks.rs`, `math.rs`, `mermaid.rs`, `map.rs`, `stl.rs`, `swatch.rs`, `junit.rs`, `archive.rs`, and `files/` for CSV, notebooks, fonts, fields of data files, archives and bytes.
+`tasks.rs`, `math.rs`, `mermaid.rs`, `map.rs`, `stl.rs`, `svg.rs`, `swatch.rs`, `junit.rs`, `archive.rs`, and `files/` for CSV, notebooks, fonts, fields of data files, archives and bytes.
 
 ### `ui`
 

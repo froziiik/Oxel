@@ -18,6 +18,7 @@ pub const TEMPLATE: &str = "\
 ## Oxel settings — uncomment any option to override its default.
 # density = \"comfortable\" # \"comfortable\" or \"compact\"
 # dates = \"relative\" # \"relative\" (\"3 days ago\") or \"full\" (\"26 Dec 2026, 14:05\")
+# time_format = \"24h\" # \"24h\" (\"14:05\") or \"12h\" (\"2:05 PM\")
 # global_shortcut = \"\" # shows Oxel from any app, for example \"ctrl-alt-g\"
 # [theme]
 # mode = \"system\" # \"system\", \"light\" or \"dark\"
@@ -26,6 +27,19 @@ pub const TEMPLATE: &str = "\
 # accent = \"default\" # the theme's own, or \"blue\", \"purple\", \"pink\", \"red\", \"orange\", \"yellow\", \"teal\", \"gray\" or a color such as \"#8957e5\"
 # accent_links = false # true gives links, unread dots, selection and the focus ring the accent too
 # graph = \"github\" # the contribution graph on profiles as \"github\" or \"gitlab\" draws it
+# [profile]
+# readme = \"show\" # \"show\", \"collapsed\" or \"hide\"
+# show_graph = true
+# show_overview = true # activity breakdown chart below the contribution graph
+# default_tab = \"overview\" # \"overview\" or \"repositories\"
+# [code]
+# wrap_lines = false # wrap long lines in file views by default
+# file_tree = false # open the file tree sidebar by default when viewing a file
+# readme = \"show\" # \"show\", \"collapsed\" or \"hide\" for repository READMEs
+# [home]
+# show_sidebar = true # show the Top repositories sidebar on Home
+# show_feed = true # show the activity feed on Home
+# show_recent = true # show the Recent items box on Home
 # [merge]
 # method = \"last\" # last, merge, squash or rebase
 # [tabs]
@@ -49,10 +63,25 @@ pub const TEMPLATE: &str = "\
 # [view]
 # loading = \"placeholders\" # \"placeholders\" (show outline) or \"previous_page\" (stay on old page up to 1s)
 # load_on_point = true # prefetch links you point at for 150 ms
-# header = \"scrolls\" # \"scrolls\" (header moves away when scrolling) or \"stays\" (always visible)
+# preload_lists = true # prefetch the first ten visible threads in a list after a short pause
+# link_addresses = true # show where a link leads at the bottom of the window while pointing at it
+# header = \"stays\" # \"stays\" (always visible) or \"scrolls\" (header moves away when scrolling)
 # lists = \"page\" # \"page\" (lists scroll the whole page) or \"box\" (lists scroll inside their box)
+# width = \"default\" # \"default\" (1216 px), \"wide\" (1536 px) or \"full\"
+# animate_images = true # play animated GIF and WebP images
+# [cards] # hover cards shown when resting the pointer on a link
+# enabled = true
+# people = true
+# repositories = true
+# issues_and_pulls = true
+# commits = true
+# teams = true
+# labels = true
+# milestones = true
 # [reviews]
 # keep_drafts_local = false
+# [pulls]
+# default_tab = \"conversation\" # \"conversation\" or \"files\"
 # [history]
 # record = true # save visited pages on this device
 # [diff]
@@ -60,6 +89,9 @@ pub const TEMPLATE: &str = "\
 # tab_width = 4 # 2, 4 or 8
 # hide_whitespace = false # hides changes that are only in spaces or tabs
 # context = 3 # 0..=20, lines around each change in local diffs
+# file_tree = true # show the file tree sidebar by default in pull request diffs
+# check_marks = true # show check annotations on diff lines
+# collapse_generated = true # collapse generated and lock files by default in pull request diffs
 # [alerts]
 # enabled = true
 # review_requests = true
@@ -162,20 +194,37 @@ cfg_enum! {
     ThreadTitle { Title, Number, Repository }
     InboxOpens { Tab, Here }
     Loading { Placeholders, PreviousPage }
-    Header { Scrolls, Stays }
+    Header { Stays, Scrolls }
     Lists { Page, Box }
+    PageWidth { Default, Wide, Full }
     MergeMethod { Last, Merge, Squash, Rebase }
     PullMode { Merge, Rebase, Ff }
     DiffView { Unified, Split, Width }
     Dates { Relative, Full }
+    ReadmeDisplay { Show, Collapsed, Hide }
+    ProfileDefaultTab { Overview, Repositories }
+    PullDefaultTab { Conversation, Files }
     // Which changes made offline wait for the user once GitHub is back.
     Hold { Comments, Nothing, Everything }
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeFormat {
+    #[default]
+    #[serde(rename = "24h")]
+    TwentyFour,
+    #[serde(rename = "12h")]
+    Twelve,
+}
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
-    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
-    #[derive(Eq)] View { loading: Loading, load_on_point: bool, header: Header, lists: Lists }
-    #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8 }
+    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, code: Code, home: Home, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, pulls: Pulls, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Eq)] Home { show_sidebar: bool, show_feed: bool, show_recent: bool }
+    #[derive(Default, Eq)] Pulls { default_tab: PullDefaultTab }
+    #[derive(Default, Eq)] Code { wrap_lines: bool, file_tree: bool, readme: ReadmeDisplay }
+    #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
+    #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
+    #[derive(Eq)] View { loading: Loading, load_on_point: bool, preload_lists: bool, link_addresses: bool, header: Header, lists: Lists, width: PageWidth, animate_images: bool }
+    #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8, file_tree: bool, check_marks: bool, collapse_generated: bool }
     #[derive(Eq)] Theme { mode: Mode, light: String, dark: String, accent: String, accent_links: bool, graph: Graph }
     #[derive(Eq)] Tabs { first: Start, first_opens: FirstOpens, swipe: bool, double_click_pin: bool, thread_title: ThreadTitle, new: Start, restore: Restore }
     #[derive(Default,Eq)] Merge { method: MergeMethod }
@@ -196,11 +245,14 @@ cfg_struct! {
 }
 defaults!(
     Theme => Self { mode: Mode::System, light: "light".into(), dark: "dark".into(), accent: "default".into(), accent_links: false, graph: Graph::Github },
-    Diff => Self { view: DiffView::Unified, tab_width: 4, hide_whitespace: false, context: 3 },
+    Profile => Self { readme: ReadmeDisplay::Show, show_graph: true, show_overview: true, default_tab: ProfileDefaultTab::Overview },
+    Home => Self { show_sidebar: true, show_feed: true, show_recent: true },
+    Diff => Self { view: DiffView::Unified, tab_width: 4, hide_whitespace: false, context: 3, file_tree: true, check_marks: true, collapse_generated: true },
     Tabs => Self { restore: Restore::All, first: Start::Inbox, first_opens: FirstOpens::Here, swipe: true, double_click_pin: true, thread_title: ThreadTitle::Title, new: Start::Home },
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
     Inbox => Self { group_by: GroupBy::Date, mark_read_on_open: true, opens: InboxOpens::Tab },
-    View => Self { loading: Loading::Placeholders, load_on_point: true, header: Header::Scrolls, lists: Lists::Page },
+    View => Self { loading: Loading::Placeholders, load_on_point: true, preload_lists: true, link_addresses: true, header: Header::Stays, lists: Lists::Page, width: PageWidth::Default, animate_images: true },
+    Cards => Self { enabled: true, people: true, repositories: true, issues_and_pulls: true, commits: true, teams: true, labels: true, milestones: true },
     Reviews => Self { keep_drafts_local: false },
     History => Self { record: true },
     Alerts => Self { enabled: true, review_requests: true, mentions: true, failed_checks: true, previews: true },
@@ -365,6 +417,13 @@ impl Settings {
         const DIFF_VIEWS: &[(&str, DiffView)] =
             &[("unified", DiffView::Unified), ("split", DiffView::Split), ("width", DiffView::Width)];
         const DATE_STYLES: &[(&str, Dates)] = &[("relative", Dates::Relative), ("full", Dates::Full)];
+        const TIME_FORMATS: &[(&str, TimeFormat)] = &[("24h", TimeFormat::TwentyFour), ("12h", TimeFormat::Twelve)];
+        const README_DISPLAYS: &[(&str, ReadmeDisplay)] =
+            &[("show", ReadmeDisplay::Show), ("collapsed", ReadmeDisplay::Collapsed), ("hide", ReadmeDisplay::Hide)];
+        const PROFILE_TABS: &[(&str, ProfileDefaultTab)] =
+            &[("overview", ProfileDefaultTab::Overview), ("repositories", ProfileDefaultTab::Repositories)];
+        const PULL_TABS: &[(&str, PullDefaultTab)] =
+            &[("conversation", PullDefaultTab::Conversation), ("files", PullDefaultTab::Files)];
         let doc = match ImDocument::parse(text) {
             Ok(d) => d,
             Err(e) => {
@@ -385,14 +444,31 @@ impl Settings {
                     "accent" => c.set(&mut s.theme.accent, v, sp, v.as_str().map(Into::into), "theme.accent must be a string."),
                     "accent_links" => c.bool(&mut s.theme.accent_links, "theme.accent_links", v, sp),
                     "graph" => c.en(&mut s.theme.graph, "theme.graph", v, sp, "\"github\" or \"gitlab\"", GRAPHS)),
+                "profile" => walk!(c, "profile", item, sp, |c, k, v, sp|
+                    "readme" => c.en(&mut s.profile.readme, "profile.readme", v, sp, "\"show\", \"collapsed\" or \"hide\"", README_DISPLAYS),
+                    "show_graph" => c.bool(&mut s.profile.show_graph, "profile.show_graph", v, sp),
+                    "show_overview" => c.bool(&mut s.profile.show_overview, "profile.show_overview", v, sp),
+                    "default_tab" => c.en(&mut s.profile.default_tab, "profile.default_tab", v, sp, "\"overview\" or \"repositories\"", PROFILE_TABS)),
+                "code" => walk!(c, "code", item, sp, |c, k, v, sp|
+                    "wrap_lines" => c.bool(&mut s.code.wrap_lines, "code.wrap_lines", v, sp),
+                    "file_tree" => c.bool(&mut s.code.file_tree, "code.file_tree", v, sp),
+                    "readme" => c.en(&mut s.code.readme, "code.readme", v, sp, "\"show\", \"collapsed\" or \"hide\"", README_DISPLAYS)),
+                "home" => walk!(c, "home", item, sp, |c, k, v, sp|
+                    "show_sidebar" => c.bool(&mut s.home.show_sidebar, "home.show_sidebar", v, sp),
+                    "show_feed" => c.bool(&mut s.home.show_feed, "home.show_feed", v, sp),
+                    "show_recent" => c.bool(&mut s.home.show_recent, "home.show_recent", v, sp)),
                 "merge" => walk!(c,"merge",item,sp,|c,k,v,sp|
                     "method" => c.en(&mut s.merge.method,"merge.method",v,sp,"last, merge, squash or rebase",&[("last",MergeMethod::Last),("merge",MergeMethod::Merge),("rebase",MergeMethod::Rebase),("squash",MergeMethod::Squash)])),
                 "diff" => walk!(c, "diff", item, sp, |c, k, v, sp|
                     "view" => c.en(&mut s.diff.view, "diff.view", v, sp, "\"unified\", \"split\" or \"width\"", DIFF_VIEWS),
                     "tab_width" => c.set(&mut s.diff.tab_width, v, sp, v.as_integer().filter(|n| matches!(n, 2 | 4 | 8)).map(|n| n as u8), "diff.tab_width must be 2, 4 or 8."),
                     "hide_whitespace" => c.bool(&mut s.diff.hide_whitespace, "diff.hide_whitespace", v, sp),
-                    "context" => c.set(&mut s.diff.context, v, sp, v.as_integer().filter(|n| (0..=20).contains(n)).map(|n| n as u8), "diff.context must be a number from 0 to 20.")),
+                    "context" => c.set(&mut s.diff.context, v, sp, v.as_integer().filter(|n| (0..=20).contains(n)).map(|n| n as u8), "diff.context must be a number from 0 to 20."),
+                    "file_tree" => c.bool(&mut s.diff.file_tree, "diff.file_tree", v, sp),
+                    "check_marks" => c.bool(&mut s.diff.check_marks, "diff.check_marks", v, sp),
+                    "collapse_generated" => c.bool(&mut s.diff.collapse_generated, "diff.collapse_generated", v, sp)),
                 "dates" => c.en(&mut s.dates, "dates", item, sp, "\"relative\" or \"full\"", DATE_STYLES),
+                "time_format" => c.en(&mut s.time_format, "time_format", item, sp, "\"24h\" or \"12h\"", TIME_FORMATS),
                 "tabs" => walk!(c, "tabs", item, sp, |c, k, v, sp|
                     "restore" => c.en(&mut s.tabs.restore,"tabs.restore",v,sp,"all, pinned or none",&[("all",Restore::All),("pinned",Restore::Pinned),("none",Restore::None)]),
                     "first" => c.start(&mut s.tabs.first, "tabs.first", v, sp),
@@ -422,10 +498,25 @@ impl Settings {
                 "view" => walk!(c, "view", item, sp, |c, k, v, sp|
                     "loading" => c.en(&mut s.view.loading, "view.loading", v, sp, "\"placeholders\" or \"previous_page\"", &[("placeholders", Loading::Placeholders), ("previous_page", Loading::PreviousPage)]),
                     "load_on_point" => c.bool(&mut s.view.load_on_point, "view.load_on_point", v, sp),
+                    "preload_lists" => c.bool(&mut s.view.preload_lists, "view.preload_lists", v, sp),
+                    "link_addresses" => c.bool(&mut s.view.link_addresses, "view.link_addresses", v, sp),
                     "header" => c.en(&mut s.view.header, "view.header", v, sp, "\"scrolls\" or \"stays\"", &[("scrolls", Header::Scrolls), ("stays", Header::Stays)]),
-                    "lists" => c.en(&mut s.view.lists, "view.lists", v, sp, "\"page\" or \"box\"", &[("page", Lists::Page), ("box", Lists::Box)])),
+                    "lists" => c.en(&mut s.view.lists, "view.lists", v, sp, "\"page\" or \"box\"", &[("page", Lists::Page), ("box", Lists::Box)]),
+                    "width" => c.en(&mut s.view.width, "view.width", v, sp, "\"default\", \"wide\" or \"full\"", &[("default", PageWidth::Default), ("wide", PageWidth::Wide), ("full", PageWidth::Full)]),
+                    "animate_images" => c.bool(&mut s.view.animate_images, "view.animate_images", v, sp)),
+                "cards" => walk!(c, "cards", item, sp, |c, k, v, sp|
+                    "enabled" => c.bool(&mut s.cards.enabled, "cards.enabled", v, sp),
+                    "people" => c.bool(&mut s.cards.people, "cards.people", v, sp),
+                    "repositories" => c.bool(&mut s.cards.repositories, "cards.repositories", v, sp),
+                    "issues_and_pulls" => c.bool(&mut s.cards.issues_and_pulls, "cards.issues_and_pulls", v, sp),
+                    "commits" => c.bool(&mut s.cards.commits, "cards.commits", v, sp),
+                    "teams" => c.bool(&mut s.cards.teams, "cards.teams", v, sp),
+                    "labels" => c.bool(&mut s.cards.labels, "cards.labels", v, sp),
+                    "milestones" => c.bool(&mut s.cards.milestones, "cards.milestones", v, sp)),
                 "reviews" => walk!(c, "reviews", item, sp, |c, k, v, sp|
                     "keep_drafts_local" => c.bool(&mut s.reviews.keep_drafts_local, "reviews.keep_drafts_local", v, sp)),
+                "pulls" => walk!(c, "pulls", item, sp, |c, k, v, sp|
+                    "default_tab" => c.en(&mut s.pulls.default_tab, "pulls.default_tab", v, sp, "\"conversation\" or \"files\"", PULL_TABS)),
                 "history" => {
                     if item.as_table_like().is_none() {
                         s.history.record = false;
@@ -714,15 +805,15 @@ fn history_defaults_to_recording_and_pauses_on_an_invalid_value() {
 #[test]
 fn view_scrolling_settings_default_and_validate() {
     let defaults = Settings::parse("").0.view;
-    assert_eq!(defaults.header, Header::Scrolls);
+    assert_eq!(defaults.header, Header::Stays);
     assert_eq!(defaults.lists, Lists::Page);
-    let (s, problems) = Settings::parse("[view]\nheader = 'stays'\nlists = 'box'");
+    let (s, problems) = Settings::parse("[view]\nheader = 'scrolls'\nlists = 'box'");
     assert!(problems.is_empty());
-    assert_eq!(s.view.header, Header::Stays);
+    assert_eq!(s.view.header, Header::Scrolls);
     assert_eq!(s.view.lists, Lists::Box);
     let (s, problems) = Settings::parse("[view]\nheader = 'nope'\nlists = 'nope'");
     assert_eq!(problems.len(), 2);
-    assert_eq!(s.view.header, Header::Scrolls);
+    assert_eq!(s.view.header, Header::Stays);
     assert_eq!(s.view.lists, Lists::Page);
 }
 

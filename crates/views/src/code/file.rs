@@ -293,6 +293,7 @@ impl FileView {
                 this.tab_width = tab_width;
                 this.reexpand_tabs(cx);
             }
+            this.sync_wrap(cx);
             this.sheet.keep_scroll(cx);
             cx.notify();
         })
@@ -337,7 +338,7 @@ impl FileView {
             find_matches: vec![],
             page_focus: None,
             jump: None,
-            show_tree: false,
+            show_tree: hub.read(cx).settings.code.file_tree,
             tree_data,
             expanded_dirs,
             sidebar_nodes,

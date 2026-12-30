@@ -121,6 +121,14 @@ impl HomePage {
             _ => {}
         })
         .detach();
+        cx.subscribe(&hub, |this, hub, _: &crate::SettingsChanged, cx| {
+            if hub.read(cx).settings.home.show_feed && this.feed.groups.is_empty() {
+                this.feed.ask(feed_wants::MAX_AGE, cx);
+                this.feed.reload(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         let feed = Feed::new(account, cx);
         let mut this = Self {
             account,
@@ -139,11 +147,15 @@ impl HomePage {
     }
 
     fn ask(&self, max_age: u64, feed_max_age: u64, cx: &App) {
-        let engine = &hub(cx).read(cx).engine;
+        let hub = hub(cx).read(cx);
+        let engine = &hub.engine;
+        let show_feed = hub.settings.home.show_feed;
         for want in WAITING.iter().map(Waiting::want).chain([wants::my_repos()]) {
             engine.want(self.account, want, Priority::Now, max_age);
         }
-        self.feed.ask(feed_max_age, cx);
+        if show_feed {
+            self.feed.ask(feed_max_age, cx);
+        }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -415,8 +427,9 @@ impl Page for HomePage {
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.palette();
+        let home_cfg = hub(cx).read(cx).settings.home.clone();
         let wide = window.viewport_size().width > px(820.);
-        let side = wide.then(|| self.side(cx));
+        let side = (wide && home_cfg.show_sidebar).then(|| self.side(cx));
         let search = hstack(10.)
             .id("jump")
             .role(Role::Button)
@@ -459,8 +472,8 @@ impl Render for HomePage {
                         .child(heading("Home"))
                         .child(search)
                         .children((0..WAITING.len()).map(|i| self.waiting_box(i, cx)))
-                        .child(self.feed_box(cx))
-                        .children(self.recent_box(cx)),
+                        .children(home_cfg.show_feed.then(|| self.feed_box(cx)))
+                        .children(home_cfg.show_recent.then(|| self.recent_box(cx)).flatten()),
                 ),
             )
     }
@@ -511,5 +524,18 @@ mod tests {
             .unwrap();
         let feed_requests = github.requests().into_iter().filter(|r| r.path.contains("/received_events")).count();
         assert_eq!(feed_requests, 0, "expected cached feed within 5 minutes");
+    }
+
+    #[gpui_kit::test]
+    fn hiding_home_feed_skips_fetching_received_events(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let github = demo(dir.path(), cx);
+        cx.update(|cx| hub(cx).clone().update(cx, |h, cx| h.set(&["home", "show_feed"], false, cx)));
+        github.clear_requests();
+
+        let page = cx.add_window(|window, cx| HomePage::new(1, window, cx));
+        until(cx, "top repositories loaded", |cx| page.read_with(cx, |p, _| !p.repos.is_empty()).unwrap());
+        let feed_requests = github.requests().into_iter().filter(|r| r.path.contains("/received_events")).count();
+        assert_eq!(feed_requests, 0, "expected no feed fetch when home.show_feed = false");
     }
 }

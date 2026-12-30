@@ -274,11 +274,13 @@ impl Render for PdfView {
                 .role(Role::Image)
                 .aria_label(format!("Page {}", page + 1))
                 .children(image.map(|image| img(image).size_full().object_fit(ObjectFit::Fill)));
-            ui::guards_horizontal_scroll(div().id(("pdf-page", page)).w_full().overflow_x_scroll())
-                .flex()
-                .p(px(GAP / 2.))
-                .child(paper.mx_auto())
-                .into_any_element()
+            ui::guards_horizontal_scroll(
+                div().id(("pdf-page", page)).w_full().overflow_x_scroll().restrict_scroll_to_axis(),
+            )
+            .flex()
+            .p(px(GAP / 2.))
+            .child(paper.mx_auto())
+            .into_any_element()
         });
         div().size_full().flex().flex_col().child(bar).child(
             div()

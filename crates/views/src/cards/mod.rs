@@ -65,7 +65,7 @@ pub struct Cards {
     drawn: Rc<Cell<Bounds<Pixels>>>,
     /// What GitHub refused about `shown`. Kept, because reading it takes the database.
     refused: Vec<(OutboxEntry, String)>,
-    _watching: [Subscription; 3],
+    _watching: [Subscription; 4],
 }
 
 struct Shared(Entity<Cards>);
@@ -157,6 +157,20 @@ pub(crate) fn of(route: &Route) -> Option<Subject> {
     })
 }
 
+/// Whether user settings allow showing a hover card for `subject`.
+pub(crate) fn allowed(subject: &Subject, cards: &settings::Cards) -> bool {
+    cards.enabled
+        && match subject {
+            Subject::Person { .. } => cards.people,
+            Subject::Repo { .. } => cards.repositories,
+            Subject::Thread { .. } => cards.issues_and_pulls,
+            Subject::Commit { .. } => cards.commits,
+            Subject::Team { .. } => cards.teams,
+            Subject::Label { .. } => cards.labels,
+            Subject::Milestone { .. } => cards.milestones,
+        }
+}
+
 impl Cards {
     fn new(cx: &mut Context<Self>) -> Self {
         let hub = hub(cx).clone();
@@ -173,6 +187,15 @@ impl Cards {
                 }
             }),
             cx.subscribe(&hub, |this, _, _: &Open, cx| this.close(cx)),
+            cx.subscribe(&hub, |this, hub, _: &crate::SettingsChanged, cx| {
+                let cfg = &hub.read(cx).settings.cards;
+                if this.resting.as_ref().is_some_and(|r| !allowed(&r.at.subject, cfg)) {
+                    this.resting = None;
+                }
+                if this.shown.as_ref().is_some_and(|at| !allowed(&at.subject, cfg)) {
+                    this.close(cx);
+                }
+            }),
             // Before the page's own keys: Esc closes the card and nothing else.
             cx.intercept_keystrokes(move |event, window, cx| {
                 let id = window.window_handle().window_id();
@@ -198,6 +221,9 @@ impl Cards {
     }
 
     fn over(&mut self, at: At, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        if !allowed(&at.subject, &hub(cx).read(cx).settings.cards) {
+            return;
+        }
         if self.shown.as_ref() == Some(&at) {
             return;
         }

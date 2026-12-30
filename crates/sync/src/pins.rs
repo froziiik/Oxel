@@ -289,7 +289,7 @@ impl Work<'_> {
     }
 
     fn saved_at(&self, want: &Want) -> Option<u64> {
-        self.inner.store.page(self.account, &want.key()).ok().flatten().map(|page| page.fetched_at)
+        self.inner.store.page_time(self.account, &want.key()).ok().flatten()
     }
 
     /// Whether the saved answer is from before a change on GitHub.

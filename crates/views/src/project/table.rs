@@ -311,7 +311,17 @@ impl ProjectPage {
                 this.drag_list = Some((this.list.clone(), e.event.position.y, e.bounds));
             }))
             .child(horizontal)
-            .child(Scrollbar::vertical(&self.list))
+            // `self.list` lives inside the horizontally scrolling `table_column`, so pin the
+            // vertical scrollbar to the visible viewport below the column headers.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(HEADER_HEIGHT))
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .child(Scrollbar::vertical(&self.list).viewport_from_layout()),
+            )
             .child(Scrollbar::horizontal(&self.h_scroll))
             .into_any_element()
     }
@@ -574,6 +584,7 @@ impl ProjectPage {
                             .when(has_picker_chevron, |d| {
                                 d.child(
                                     div()
+                                        .id(SharedString::from(format!("cell-chevron-{index}-{col}")))
                                         .flex_none()
                                         .when(!cell_selected, |el| {
                                             el.invisible().group_hover(group_name, |s| s.visible())

@@ -232,18 +232,26 @@ impl Hub {
         hub
     }
 
-    /// How diffs look was once only remembered, not a setting. Moves those choices to the settings file, once.
+    /// How diffs and profiles look was once only remembered, not a setting. Moves those choices to the settings file, once.
     fn keep_earlier_diff_choices(&mut self) {
         let was_on = |key| self.store.setting::<bool>(key).ok().flatten() == Some(true);
         let mut moved = false;
-        for (key, to, value) in [
-            ("split_diff", "view", settings::Value::from("split")),
-            ("diff_without_whitespace", "hide_whitespace", settings::Value::from(true)),
+        for (key, path, value) in [
+            ("split_diff", &["diff", "view"][..], settings::Value::from("split")),
+            ("diff_without_whitespace", &["diff", "hide_whitespace"][..], settings::Value::from(true)),
+            ("profile.hide_overview", &["profile", "show_overview"][..], settings::Value::from(false)),
+            ("wrap_lines", &["code", "wrap_lines"][..], settings::Value::from(true)),
         ] {
-            if was_on(key) && self.settings_file.edit(&["diff", to], value).is_ok() {
+            if was_on(key) && self.settings_file.edit(path, value).is_ok() {
                 let _ = self.store.set_setting(key, &false);
                 moved = true;
             }
+        }
+        if self.store.setting::<bool>("diff_marks").ok().flatten() == Some(false)
+            && self.settings_file.edit(&["diff", "check_marks"], settings::Value::from(false)).is_ok()
+        {
+            let _ = self.store.forget_setting("diff_marks");
+            moved = true;
         }
         if moved {
             self.reload_settings();
@@ -253,6 +261,9 @@ impl Hub {
     pub fn reload_settings(&mut self) {
         let (settings, problems) = self.settings_file.current();
         ui::time::set_full_dates(settings.dates == settings::Dates::Full);
+        ui::time::set_twelve_hour(settings.time_format == settings::TimeFormat::Twelve);
+        ui::set_animate_images(settings.view.animate_images);
+        crate::bits::set_page_width(settings.view.width);
         if self.settings.history.record != settings.history.record {
             self.history_generation = self.history_generation.saturating_add(1);
         }
@@ -531,6 +542,11 @@ pub fn open_link(account: u64, url: &str, background: bool, cx: &mut App) {
     } else if crate::leave::is_web(url) {
         cx.open_url(url);
     }
+}
+
+/// Whether `url` is a fixed-size GitHub avatar image that never changes row heights when decoded.
+pub fn is_avatar_url(url: &str) -> bool {
+    url.starts_with("https://avatars.githubusercontent.com/")
 }
 
 /// A round picture of someone. A plain circle until it has loaded.

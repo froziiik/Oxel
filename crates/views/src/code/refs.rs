@@ -91,7 +91,7 @@ impl BranchesPage {
         self.want(wants::repository(&self.repo), FRESH, cx);
         let base = if self.default_branch.is_empty() { "HEAD" } else { &self.default_branch };
         self.want(wants::branches(&self.repo, base), max_age, cx);
-        self.want(wants::branches_rest(&self.repo), max_age, cx);
+        self.want(wants::branches_rest_page(&self.repo), max_age, cx);
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -121,7 +121,7 @@ impl BranchesPage {
             }
             self.branches = repo.refs.nodes;
         }
-        let key = wants::branches_rest(&self.repo).key();
+        let key = wants::branches_rest_page(&self.repo).key();
         if let Ok(Some(list)) = store.page_as::<Vec<Branch>>(self.account, &key) {
             self.protected = list.into_iter().filter(|b| b.protected).map(|b| b.name).collect();
         }
@@ -452,15 +452,18 @@ pub struct TagsPage {
     keys: HashSet<String>,
     repo_info: Option<Repository>,
     tags: Vec<TagItem>,
+    shown: Vec<usize>,
     filter: Entity<InputState>,
+    scroll: UniformListScrollHandle,
     focus: FocusHandle,
 }
 
 impl TagsPage {
     pub fn new(account: u64, repo: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter tags…"));
-        cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+        cx.subscribe(&filter, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.filter_tags(cx);
                 cx.notify();
             }
         })
@@ -479,7 +482,9 @@ impl TagsPage {
             keys: HashSet::new(),
             repo_info: None,
             tags: vec![],
+            shown: vec![],
             filter,
+            scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
         };
         this.reload(cx);
@@ -505,7 +510,92 @@ impl TagsPage {
         if let Ok(Some(list)) = store.list::<TagItem>(self.account, &key) {
             self.tags = list;
         }
+        self.filter_tags(cx);
         cx.notify();
+    }
+
+    fn filter_tags(&mut self, cx: &App) {
+        let needle = self.filter.read(cx).value().to_lowercase();
+        self.shown = self
+            .tags
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| needle.is_empty() || t.name.to_lowercase().contains(&needle))
+            .map(|(i, _)| i)
+            .collect();
+    }
+
+    fn tag_row(&self, i: usize, t: &TagItem, last: bool, writable: bool, cx: &App) -> AnyElement {
+        let p = cx.palette();
+        let account = self.account;
+        let code_route = Route::Code { repo: self.repo.clone(), rev: t.name.clone(), path: String::new() };
+        let commit_route = Route::Commit { repo: self.repo.clone(), sha: t.commit.sha.clone() };
+        let zip = Wanted::code(&self.repo, &t.name, true);
+        let gone = t.name.clone();
+        hstack(10.)
+            .id(("tag-row", i))
+            .role(Role::ListItem)
+            .aria_label(t.name.clone())
+            .w_full()
+            .px(px(16.))
+            .h(row_height(48., 36., cx))
+            .when(!last, |d| d.border_b_1().border_color(color(p.border_muted)))
+            .child(octicon(Octicon::Tag, p.fg_muted))
+            .child(
+                div()
+                    .id(("tag-open", i))
+                    .role(Role::Link)
+                    .aria_label(format!("Browse tag {}", t.name))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(color(p.fg_link)))
+                    .on_click(move |e, _, cx| {
+                        let r = code_route.clone();
+                        hub(cx).clone().update(cx, |h, cx| h.open(account, r, e.modifiers().secondary(cx), cx));
+                    })
+                    .child(t.name.clone()),
+            )
+            .child(div().flex_1())
+            .child(cards::pointed(
+                div()
+                    .id(("tag-sha", i))
+                    .role(Role::Link)
+                    .aria_label(format!("Commit {}", short_sha(&t.commit.sha)))
+                    .font_family(cx.look().code_font.clone())
+                    .text_size(px(12.))
+                    .text_color(color(p.fg_muted))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(color(p.fg_link)))
+                    .on_click(move |e, _, cx| {
+                        let r = commit_route.clone();
+                        hub(cx).clone().update(cx, |h, cx| h.open(account, r, e.modifiers().secondary(cx), cx));
+                    })
+                    .child(short_sha(&t.commit.sha).to_string()),
+                account,
+                Subject::Commit { repo: self.repo.clone(), rev: t.commit.sha.clone() },
+            ))
+            .child(
+                Button::new(("tag-zip", i))
+                    .small()
+                    .ghost()
+                    .icon(Octicon::Download)
+                    .label("zip")
+                    .tooltip("Save to Downloads")
+                    .on_click(move |_, _, cx| {
+                        hub(cx).read(cx).engine.download(account, zip.clone());
+                    }),
+            )
+            .when(writable, |d| {
+                let repo = self.repo.clone();
+                let delete = icon_button(("tag-delete", i), Octicon::Trash, "Delete the tag", p);
+                d.child(delete.on_click(move |_, window, cx| {
+                    let change = ReleaseChange::DeleteTag { tag: gone.clone() };
+                    let text = "The commit it marks stays. A release of this tag becomes a draft.".into();
+                    let ways = vec![("Delete tag", change)];
+                    ask(format!("Delete the tag {gone}?"), text, ways, (account, repo.clone()), window, cx);
+                }))
+            })
+            .into_any_element()
     }
 }
 
@@ -516,6 +606,10 @@ impl Focusable for TagsPage {
 }
 
 impl Page for TagsPage {
+    fn scroll_top(&self, _: &App) -> Option<Pixels> {
+        Some(-self.scroll.0.borrow().base_handle.offset().y)
+    }
+
     fn title(&self, _: &App) -> SharedString {
         format!("Tags · {}", self.repo.split('/').next_back().unwrap_or(&self.repo)).into()
     }
@@ -536,7 +630,6 @@ impl Page for TagsPage {
 impl Render for TagsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = cx.palette();
-        let needle = self.filter.read(cx).value().to_lowercase();
         let account = self.account;
         let writable = can_write(account, &self.repo, cx);
         let new = writable.then(|| {
@@ -562,113 +655,49 @@ impl Render for TagsPage {
                 cx,
             )
         } else {
-            let rows: Vec<AnyElement> = self
-                .tags
-                .iter()
-                .filter(|t| needle.is_empty() || t.name.to_lowercase().contains(&needle))
-                .enumerate()
-                .map(|(i, t)| {
-                    let code_route = Route::Code { repo: self.repo.clone(), rev: t.name.clone(), path: String::new() };
-                    let commit_route = Route::Commit { repo: self.repo.clone(), sha: t.commit.sha.clone() };
-                    let zip = Wanted::code(&self.repo, &t.name, true);
-                    let gone = t.name.clone();
-                    hstack(10.)
-                        .id(("tag-row", i))
-                        .role(Role::ListItem)
-                        .aria_label(t.name.clone())
-                        .w_full()
-                        .px(px(16.))
-                        .h(row_height(48., 36., cx))
-                        .border_b_1()
-                        .border_color(color(p.border_muted))
-                        .child(octicon(Octicon::Tag, p.fg_muted))
-                        .child(
-                            div()
-                                .id(("tag-open", i))
-                                .role(Role::Link)
-                                .aria_label(format!("Browse tag {}", t.name))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
-                                .hover(|s| s.text_color(color(p.fg_link)))
-                                .on_click(move |e, _, cx| {
-                                    let r = code_route.clone();
-                                    hub(cx)
-                                        .clone()
-                                        .update(cx, |h, cx| h.open(account, r, e.modifiers().secondary(cx), cx));
-                                })
-                                .child(t.name.clone()),
-                        )
-                        .child(div().flex_1())
-                        .child(cards::pointed(
-                            div()
-                                .id(("tag-sha", i))
-                                .role(Role::Link)
-                                .aria_label(format!("Commit {}", short_sha(&t.commit.sha)))
-                                .font_family(cx.look().code_font.clone())
-                                .text_size(px(12.))
-                                .text_color(color(p.fg_muted))
-                                .cursor_pointer()
-                                .hover(|s| s.text_color(color(p.fg_link)))
-                                .on_click(move |e, _, cx| {
-                                    let r = commit_route.clone();
-                                    hub(cx)
-                                        .clone()
-                                        .update(cx, |h, cx| h.open(account, r, e.modifiers().secondary(cx), cx));
-                                })
-                                .child(short_sha(&t.commit.sha).to_string()),
-                            account,
-                            Subject::Commit { repo: self.repo.clone(), rev: t.commit.sha.clone() },
-                        ))
-                        .child(
-                            Button::new(("tag-zip", i))
-                                .small()
-                                .ghost()
-                                .icon(Octicon::Download)
-                                .label("zip")
-                                .tooltip("Save to Downloads")
-                                .on_click(move |_, _, cx| {
-                                    hub(cx).read(cx).engine.download(account, zip.clone());
-                                }),
-                        )
-                        .when(writable, |d| {
-                            let repo = self.repo.clone();
-                            let delete = icon_button(("tag-delete", i), Octicon::Trash, "Delete the tag", p);
-                            d.child(delete.on_click(move |_, window, cx| {
-                                let change = ReleaseChange::DeleteTag { tag: gone.clone() };
-                                let text = "The commit it marks stays. A release of this tag becomes a draft.".into();
-                                let ways = vec![("Delete tag", change)];
-                                ask(format!("Delete the tag {gone}?"), text, ways, (account, repo.clone()), window, cx);
-                            }))
-                        })
-                        .into_any_element()
-                })
-                .collect();
+            let count = self.shown.len();
+            let row_h = f32::from(row_height(48., 36., cx));
+            let height = (count as f32 * row_h).max(crate::bits::EMPTY_LIST);
+            let list_el: AnyElement = if count == 0 {
+                div()
+                    .w_full()
+                    .h(px(120.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(color(p.fg_muted))
+                    .child("No matching tags.")
+                    .into_any_element()
+            } else {
+                let rows = uniform_list(
+                    "tags-list",
+                    count,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .filter_map(|pos| {
+                                let idx = *this.shown.get(pos)?;
+                                let tag = this.tags.get(idx)?;
+                                Some(this.tag_row(idx, tag, pos + 1 == this.shown.len(), writable, cx))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&self.scroll)
+                .size_full();
+                div().relative().size_full().child(rows).child(ui::Scrollbar::vertical(&self.scroll)).into_any_element()
+            };
 
-            div()
-                .id("tags-scroll")
+            page_column(window)
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .flex()
+                .flex_col()
                 .pt(px(8.))
                 .pb(px(32.))
-                .child(
-                    page_column(window)
-                        .child(
-                            div().mb(px(16.)).child(
-                                Input::new(&self.filter)
-                                    .aria_label("Filter tags")
-                                    .prefix(octicon(Octicon::Search, p.fg_muted)),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(color(p.border_default))
-                                .overflow_hidden()
-                                .child(vstack(0.).w_full().mb(px(-1.)).children(rows)),
-                        ),
-                )
+                .child(div().flex_none().mb(px(16.)).child(
+                    Input::new(&self.filter).aria_label("Filter tags").prefix(octicon(Octicon::Search, p.fg_muted)),
+                ))
+                .child(crate::bits::list_box(height, p).child(list_el))
                 .into_any_element()
         };
 

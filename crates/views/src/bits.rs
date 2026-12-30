@@ -1,6 +1,9 @@
 //! Small pieces that several pages draw.
 
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicU8, Ordering},
+};
 
 use github::{
     lists::CheckState,
@@ -26,6 +29,35 @@ pub fn vstack(gap: f32) -> Div {
 
 /// How wide a page's content gets, as on github.com.
 pub const PAGE: f32 = 1216.;
+/// Wider content width for large displays.
+pub const PAGE_WIDE: f32 = 1536.;
+
+static PAGE_WIDTH: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn set_page_width(width: settings::PageWidth) {
+    let value = match width {
+        settings::PageWidth::Default => 0,
+        settings::PageWidth::Wide => 1,
+        settings::PageWidth::Full => 2,
+    };
+    PAGE_WIDTH.store(value, Ordering::Relaxed);
+}
+
+pub fn page_max_width_for(width: settings::PageWidth) -> Option<f32> {
+    match width {
+        settings::PageWidth::Default => Some(PAGE),
+        settings::PageWidth::Wide => Some(PAGE_WIDE),
+        settings::PageWidth::Full => None,
+    }
+}
+
+pub fn page_max_width() -> Option<f32> {
+    match PAGE_WIDTH.load(Ordering::Relaxed) {
+        1 => Some(PAGE_WIDE),
+        2 => None,
+        _ => Some(PAGE),
+    }
+}
 
 /// The room left and right of a page's content. Small windows get less of it.
 pub fn gutter(window: &Window) -> Pixels {
@@ -42,7 +74,11 @@ pub fn gutter(window: &Window) -> Pixels {
 /// A page's content: in the middle, with the same edges on every page.
 pub fn page_column(window: &Window) -> Div {
     let side = gutter(window);
-    div().w_full().max_w(px(PAGE) + side * 2.).mx_auto().px(side)
+    let column = div().w_full().mx_auto().px(side);
+    match page_max_width() {
+        Some(max) => column.max_w(px(max) + side * 2.),
+        None => column,
+    }
 }
 
 /// A row of a list in that column. A list puts its rows at the left, so the column needs
@@ -53,13 +89,21 @@ pub fn page_row(window: &Window, inner: impl IntoElement) -> Div {
 
 /// How wide the content of a page is in this window.
 pub fn page_room(window: &Window) -> f32 {
-    f32::from(window.viewport_size().width - gutter(window) * 2.).min(PAGE)
+    let available = f32::from(window.viewport_size().width - gutter(window) * 2.);
+    match page_max_width() {
+        Some(max) => available.min(max),
+        None => available,
+    }
 }
 
 /// The column for what is beside a sidebar. It has less room at its sides than a page alone.
 pub fn side_column(window: &Window) -> Div {
     let side = px(if window.viewport_size().width >= px(1012.) { 24. } else { 16. });
-    div().w_full().max_w(px(PAGE) + px(64.)).mx_auto().px(side)
+    let column = div().w_full().mx_auto().px(side);
+    match page_max_width() {
+        Some(max) => column.max_w(px(max) + px(64.)),
+        None => column,
+    }
 }
 
 /// The box around a list that scrolls inside it. It ends where its content does, which is
@@ -527,5 +571,12 @@ mod tests {
     fn groups_digits() {
         let all = [0, 42, 999, 1_000, 1_234, 1_234_567].map(grouped);
         assert_eq!(all, ["0", "42", "999", "1,000", "1,234", "1,234,567"]);
+    }
+
+    #[test]
+    fn page_width_modes_map_to_default_wide_and_unbounded() {
+        assert_eq!(page_max_width_for(settings::PageWidth::Default), Some(PAGE));
+        assert_eq!(page_max_width_for(settings::PageWidth::Wide), Some(PAGE_WIDE));
+        assert_eq!(page_max_width_for(settings::PageWidth::Full), None);
     }
 }

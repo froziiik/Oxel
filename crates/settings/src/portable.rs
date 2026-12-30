@@ -15,6 +15,7 @@ pub const MAX_IMPORT_BYTES: usize = 1_048_576;
 pub const EXPORTABLE: &[&[&str]] = &[
     &["density"],
     &["dates"],
+    &["time_format"],
     &["global_shortcut"],
     &["theme", "mode"],
     &["theme", "light"],
@@ -22,6 +23,16 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["theme", "accent"],
     &["theme", "accent_links"],
     &["theme", "graph"],
+    &["profile", "readme"],
+    &["profile", "show_graph"],
+    &["profile", "show_overview"],
+    &["profile", "default_tab"],
+    &["code", "wrap_lines"],
+    &["code", "file_tree"],
+    &["code", "readme"],
+    &["home", "show_sidebar"],
+    &["home", "show_feed"],
+    &["home", "show_recent"],
     &["merge", "method"],
     &["tabs", "restore"],
     &["tabs", "first"],
@@ -40,13 +51,29 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["inbox", "opens"],
     &["view", "loading"],
     &["view", "load_on_point"],
+    &["view", "preload_lists"],
+    &["view", "link_addresses"],
     &["view", "header"],
     &["view", "lists"],
+    &["view", "width"],
+    &["view", "animate_images"],
+    &["cards", "enabled"],
+    &["cards", "people"],
+    &["cards", "repositories"],
+    &["cards", "issues_and_pulls"],
+    &["cards", "commits"],
+    &["cards", "teams"],
+    &["cards", "labels"],
+    &["cards", "milestones"],
     &["reviews", "keep_drafts_local"],
+    &["pulls", "default_tab"],
     &["diff", "view"],
     &["diff", "tab_width"],
     &["diff", "hide_whitespace"],
     &["diff", "context"],
+    &["diff", "file_tree"],
+    &["diff", "check_marks"],
+    &["diff", "collapse_generated"],
     &["alerts", "enabled"],
     &["alerts", "review_requests"],
     &["alerts", "mentions"],
@@ -295,6 +322,10 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
     match key.as_str() {
         "density" => format!("{:?}", s.density),
         "dates" => format!("{:?}", s.dates),
+        "time_format" => match s.time_format {
+            crate::TimeFormat::TwentyFour => "24-hour".into(),
+            crate::TimeFormat::Twelve => "12-hour".into(),
+        },
         "global_shortcut" => {
             if s.global_shortcut.is_empty() {
                 "None".into()
@@ -308,6 +339,16 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "theme.accent" => s.theme.accent.clone(),
         "theme.accent_links" => bool_word(s.theme.accent_links),
         "theme.graph" => format!("{:?}", s.theme.graph),
+        "profile.readme" => format!("{:?}", s.profile.readme),
+        "profile.show_graph" => bool_word(s.profile.show_graph),
+        "profile.show_overview" => bool_word(s.profile.show_overview),
+        "profile.default_tab" => format!("{:?}", s.profile.default_tab),
+        "code.wrap_lines" => bool_word(s.code.wrap_lines),
+        "code.file_tree" => bool_word(s.code.file_tree),
+        "code.readme" => format!("{:?}", s.code.readme),
+        "home.show_sidebar" => bool_word(s.home.show_sidebar),
+        "home.show_feed" => bool_word(s.home.show_feed),
+        "home.show_recent" => bool_word(s.home.show_recent),
         "merge.method" => format!("{:?}", s.merge.method),
         "tabs.restore" => format!("{:?}", s.tabs.restore),
         "tabs.first" => s.tabs.first.id().to_string(),
@@ -326,13 +367,29 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "inbox.opens" => format!("{:?}", s.inbox.opens),
         "view.loading" => format!("{:?}", s.view.loading),
         "view.load_on_point" => bool_word(s.view.load_on_point),
+        "view.preload_lists" => bool_word(s.view.preload_lists),
+        "view.link_addresses" => bool_word(s.view.link_addresses),
         "view.header" => format!("{:?}", s.view.header),
         "view.lists" => format!("{:?}", s.view.lists),
+        "view.width" => format!("{:?}", s.view.width),
+        "view.animate_images" => bool_word(s.view.animate_images),
+        "cards.enabled" => bool_word(s.cards.enabled),
+        "cards.people" => bool_word(s.cards.people),
+        "cards.repositories" => bool_word(s.cards.repositories),
+        "cards.issues_and_pulls" => bool_word(s.cards.issues_and_pulls),
+        "cards.commits" => bool_word(s.cards.commits),
+        "cards.teams" => bool_word(s.cards.teams),
+        "cards.labels" => bool_word(s.cards.labels),
+        "cards.milestones" => bool_word(s.cards.milestones),
         "reviews.keep_drafts_local" => bool_word(s.reviews.keep_drafts_local),
+        "pulls.default_tab" => format!("{:?}", s.pulls.default_tab),
         "diff.view" => format!("{:?}", s.diff.view),
         "diff.tab_width" => s.diff.tab_width.to_string(),
         "diff.hide_whitespace" => bool_word(s.diff.hide_whitespace),
         "diff.context" => s.diff.context.to_string(),
+        "diff.file_tree" => bool_word(s.diff.file_tree),
+        "diff.check_marks" => bool_word(s.diff.check_marks),
+        "diff.collapse_generated" => bool_word(s.diff.collapse_generated),
         "alerts.enabled" => bool_word(s.alerts.enabled),
         "alerts.review_requests" => bool_word(s.alerts.review_requests),
         "alerts.mentions" => bool_word(s.alerts.mentions),
@@ -690,10 +747,66 @@ message_command = "evil-array"
 
     #[test]
     fn view_scrolling_settings_export_and_import() {
-        let res = export_toml("[view]\nheader = \"stays\"\nlists = \"box\"\n").unwrap();
-        assert!(res.toml.contains("header = \"stays\""), "{}", res.toml);
+        let res = export_toml(
+            "[view]\nheader = \"scrolls\"\nlists = \"box\"\nwidth = \"wide\"\nanimate_images = false\npreload_lists = false\n",
+        )
+        .unwrap();
+        assert!(res.toml.contains("header = \"scrolls\""), "{}", res.toml);
         assert!(res.toml.contains("lists = \"box\""), "{}", res.toml);
+        assert!(res.toml.contains("width = \"wide\""), "{}", res.toml);
+        assert!(res.toml.contains("animate_images = false"), "{}", res.toml);
+        assert!(res.toml.contains("preload_lists = false"), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 5, "{:?}", plan.changes);
+    }
+
+    #[test]
+    fn profile_readme_setting_exports_and_imports() {
+        let res = export_toml(
+            "[profile]\nreadme = \"collapsed\"\nshow_graph = false\nshow_overview = false\ndefault_tab = \"repositories\"\n",
+        )
+        .unwrap();
+        assert!(res.toml.contains("readme = \"collapsed\""), "{}", res.toml);
+        assert!(res.toml.contains("show_graph = false"), "{}", res.toml);
+        assert!(res.toml.contains("show_overview = false"), "{}", res.toml);
+        assert!(res.toml.contains("default_tab = \"repositories\""), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 4, "{:?}", plan.changes);
+    }
+
+    #[test]
+    fn hover_cards_settings_export_and_import() {
+        let res = export_toml("[cards]\nenabled = true\npeople = false\nlabels = false\n").unwrap();
+        assert!(res.toml.contains("people = false"), "{}", res.toml);
+        assert!(res.toml.contains("labels = false"), "{}", res.toml);
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
         assert_eq!(plan.changes.len(), 2, "{:?}", plan.changes);
+    }
+
+    #[test]
+    fn time_format_exports_and_imports() {
+        let res = export_toml("time_format = \"12h\"\n").unwrap();
+        assert!(res.toml.contains("time_format = \"12h\""), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 1, "{:?}", plan.changes);
+        assert_eq!(plan.changes[0].then, "12-hour");
+    }
+
+    #[test]
+    fn code_settings_export_and_import() {
+        let res = export_toml("[code]\nwrap_lines = true\nfile_tree = true\nreadme = \"collapsed\"\n").unwrap();
+        assert!(res.toml.contains("wrap_lines = true"), "{}", res.toml);
+        assert!(res.toml.contains("file_tree = true"), "{}", res.toml);
+        assert!(res.toml.contains("readme = \"collapsed\""), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 3, "{:?}", plan.changes);
+    }
+
+    #[test]
+    fn home_section_settings_export_and_import() {
+        let res = export_toml("[home]\nshow_sidebar = false\nshow_feed = false\nshow_recent = false\n").unwrap();
+        assert!(res.toml.contains("show_feed = false"), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 3, "{:?}", plan.changes);
     }
 }

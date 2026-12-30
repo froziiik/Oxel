@@ -5,6 +5,7 @@ mod calendar;
 mod edit;
 pub mod graph;
 mod lists;
+mod overview;
 mod readme;
 mod star_lists;
 mod status;
@@ -23,8 +24,8 @@ use render::html::Block;
 use store::{Change, OutboxEntry, OutboxState};
 use sync::{Action, Priority, Want, code, profile as wants};
 use ui::{
-    ActiveLook, Button, ButtonVariants, DropdownMenu, InputEvent, InputState, Octicon, PopupMenuItem, Scrollbar,
-    Selectable, TextBetween, Tooltip, WindowExt, color, keep_selection, octicon, time,
+    ActiveLook, Button, InputEvent, InputState, Octicon, Scrollbar, TextBetween, Tooltip, WindowExt, color,
+    keep_selection, octicon, time,
 };
 
 use crate::{
@@ -42,9 +43,11 @@ use crate::{
     route::ProfileTab,
     sign_in::SignInAgain,
 };
-use calendar::{CalendarView, DaySelected};
+use activity::{Part, Period};
+use calendar::{CalendarView, DaySelected, OrganizationSelected, OverviewShown};
 use edit::{EditorEvent, ProfileEditor};
 use lists::Kind;
+use overview::Overview;
 
 gpui_kit::actions!(profile, [Refresh, Filter, Leave]);
 
@@ -68,16 +71,18 @@ pub(super) fn private_mark(cx: &App) -> Stateful<Div> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Row {
+enum Row {
     ReadmeHead,
     ReadmeBlock(usize),
     /// The boxes of the first six repositories.
     Pinned,
     Calendar,
-    /// Filtered single-day contribution activity.
-    Day,
-    /// What happened in one month, indexed into `shown_months`.
-    Month(usize),
+    /// A line of what happened in a month or on the picked day. `last` ends an event.
+    Activity {
+        period: Period,
+        part: Part,
+        last: bool,
+    },
     MoreMonths,
     /// A heading above the list of an organization's repositories.
     ReposHead,
@@ -96,10 +101,12 @@ pub struct ProfilePage {
     keys: HashSet<String>,
     profile: Option<Profile>,
     readme: Vec<Block>,
+    readme_expanded: bool,
     folds: HashSet<Fold>,
     /// `None` is the last twelve months.
     year: Option<i32>,
-    organization: Option<String>,
+    /// Only what was done for this organization is shown.
+    organization: Option<Person>,
     calendar: Entity<CalendarView>,
     calendar_data: Option<Calendar>,
     /// Months currently shown, newest first.
@@ -179,7 +186,34 @@ impl ProfilePage {
             _ => {}
         })
         .detach();
-        let hidden = hub.read(cx).store.setting::<bool>("profile.hide_overview").ok().flatten().unwrap_or(false);
+        cx.subscribe(&hub, |this, _, _: &crate::SettingsChanged, cx| {
+            let profile = crate::hub(cx).read(cx).settings.profile.clone();
+            if profile.readme != settings::ReadmeDisplay::Collapsed {
+                this.readme_expanded = false;
+            }
+            let hide_overview = !profile.show_overview;
+            this.calendar.update(cx, |view, _| view.hide_overview = hide_overview);
+            if hide_overview && this.organization.is_some() {
+                this.set_organization(None, cx);
+                return;
+            }
+            if this.tab == ProfileTab::Overview {
+                if profile.readme == settings::ReadmeDisplay::Hide {
+                    this.readme.clear();
+                } else if this.readme.is_empty() {
+                    this.ask_readme(FRESH, cx);
+                    this.reload_readme(cx);
+                }
+                if profile.show_graph && !this.is_org() && this.calendar_data.is_none() {
+                    this.ask_graph(FRESH, cx);
+                    this.reload(cx);
+                    return;
+                }
+            }
+            this.arrange(cx);
+        })
+        .detach();
+        let hidden = !hub.read(cx).settings.profile.show_overview;
         let calendar = cx.new(|_| CalendarView::default());
         calendar.update(cx, |view, _| {
             view.hide_overview = hidden;
@@ -187,6 +221,21 @@ impl ProfilePage {
         });
         cx.subscribe(&calendar, |this: &mut Self, _, event: &DaySelected, cx| {
             this.select_day(event.0.clone(), cx);
+        })
+        .detach();
+        cx.subscribe(&calendar, |this: &mut Self, _, event: &OrganizationSelected, cx| {
+            this.set_organization(event.0.clone(), cx);
+        })
+        .detach();
+        cx.subscribe(&calendar, |this: &mut Self, calendar, event: &OverviewShown, cx| {
+            let hidden = !event.0;
+            calendar.update(cx, |view, _| view.hide_overview = hidden);
+            crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "show_overview"], event.0, cx));
+            // The buttons to leave an organization again are hidden too.
+            if hidden && this.organization.is_some() {
+                this.set_organization(None, cx);
+            }
+            this.arrange(cx);
         })
         .detach();
         let projects = (tab == ProfileTab::Projects)
@@ -199,6 +248,7 @@ impl ProfilePage {
             keys: HashSet::new(),
             profile: None,
             readme: vec![],
+            readme_expanded: false,
             folds: HashSet::new(),
             year: None,
             organization: None,
@@ -261,19 +311,52 @@ impl ProfilePage {
         self.profile.as_ref().is_some_and(Profile::is_org)
     }
 
+    fn org_id(&self) -> Option<&str> {
+        self.organization.as_ref().map(|o| o.id.as_str())
+    }
+
+    /// Shows only what was done for one organization, or everything again.
+    fn set_organization(&mut self, organization: Option<Person>, cx: &mut Context<Self>) {
+        self.organization = organization;
+        self.set_year(self.year, cx);
+    }
+
+    fn ask_readme(&mut self, max_age: u64, cx: &App) {
+        if hub(cx).read(cx).settings.profile.readme == settings::ReadmeDisplay::Hide {
+            return;
+        }
+        let login = self.login.clone();
+        let org = self.profile.as_ref().map(Profile::is_org);
+        if org != Some(true) {
+            self.want(code::readme(&format!("{login}/{login}"), ""), max_age, cx);
+        }
+        if org == Some(true) {
+            self.want(wants::org_readme(&login), max_age, cx);
+        }
+    }
+
+    fn ask_graph(&mut self, max_age: u64, cx: &App) {
+        if !hub(cx).read(cx).settings.profile.show_graph {
+            return;
+        }
+        let login = self.login.clone();
+        self.want(wants::calendar(&login, self.year, self.org_id()), max_age, cx);
+        if self.organization.is_some() {
+            // Which organizations there are to choose from.
+            self.want(wants::calendar(&login, self.year, None), max_age, cx);
+        }
+        self.ask_activity(max_age == 0, cx);
+    }
+
     fn ask(&mut self, max_age: u64, cx: &App) {
         let login = self.login.clone();
         self.want(wants::profile(&login), max_age, cx);
         if self.tab == ProfileTab::Overview {
             // Until it's known which of the two this is, person wants are asked; org switches once loaded.
             let org = self.profile.as_ref().map(Profile::is_org);
+            self.ask_readme(max_age, cx);
             if org != Some(true) {
-                self.want(code::readme(&format!("{login}/{login}"), ""), max_age, cx);
-                self.want(wants::calendar(&login, self.year, self.organization.as_deref()), max_age, cx);
-                self.ask_activity(max_age == 0, cx);
-            }
-            if org == Some(true) {
-                self.want(wants::org_readme(&login), max_age, cx);
+                self.ask_graph(max_age, cx);
             }
         }
         if self.tab == ProfileTab::Stars {
@@ -309,18 +392,29 @@ impl ProfilePage {
         if self.tab == ProfileTab::Overview {
             self.reload_readme(cx);
             self.reload_activity(cx);
-            let days = hub.read(cx).saved::<ContributionsAnswer>(
-                account,
-                &wants::calendar(&login, self.year, self.organization.as_deref()),
-            );
+            let days =
+                hub.read(cx).saved::<ContributionsAnswer>(account, &wants::calendar(&login, self.year, self.org_id()));
             let overview =
                 days.as_ref().and_then(|a| a.user.as_ref()).map(|u| Overview::new(&u.contributions_collection));
             let days =
                 days.and_then(|a| a.user.as_ref().map(|u| u.contributions_collection.contribution_calendar.clone()));
             self.calendar_data.clone_from(&days);
             let year = self.year;
+            let whole = hub.read(cx).saved::<ContributionsAnswer>(account, &wants::calendar(&login, self.year, None));
+            let mut orgs = whole
+                .and_then(|a| a.user.as_ref().map(|u| overview::organizations(&u.contributions_collection)))
+                .unwrap_or_default();
+            // It stays, or there would be no way back, in a year without anything for it too.
+            if let Some(chosen) = &self.organization
+                && !orgs.iter().any(|o| o.id == chosen.id)
+            {
+                orgs.insert(0, chosen.clone());
+            }
+            let chosen = self.org_id().map(str::to_owned);
             self.calendar.clone().update(cx, |view, cx| {
                 view.overview = overview;
+                view.orgs = orgs;
+                view.organization = chosen;
                 view.set(days, year, cx)
             });
         }
@@ -380,21 +474,24 @@ impl ProfilePage {
         if self.tab == ProfileTab::Overview
             && let Some(profile) = &self.profile
         {
-            if !self.readme.is_empty() {
+            let readme_mode = hub(cx).read(cx).settings.profile.readme;
+            if !self.readme.is_empty() && readme_mode != settings::ReadmeDisplay::Hide {
                 rows.push(Row::ReadmeHead);
-                rows.extend((0..self.readme.len()).map(Row::ReadmeBlock));
+                if readme_mode == settings::ReadmeDisplay::Show || self.readme_expanded {
+                    rows.extend((0..self.readme.len()).map(Row::ReadmeBlock));
+                }
             }
             if profile.item_showcase.items.iter().any(|r| !r.name_with_owner.is_empty()) {
                 rows.push(Row::Pinned);
             }
             if profile.is_org() {
                 rows.push(Row::ReposHead);
-            } else {
+            } else if hub(cx).read(cx).settings.profile.show_graph {
                 rows.push(Row::Calendar);
                 if self.selected_day.is_some() {
-                    rows.push(Row::Day);
+                    rows.extend(self.activity_rows(Period::Day));
                 } else {
-                    rows.extend((0..self.shown_months.len()).map(Row::Month));
+                    rows.extend((0..self.shown_months.len()).flat_map(|i| self.activity_rows(Period::Month(i))));
                     if self.can_show_more_activity() {
                         rows.push(Row::MoreMonths);
                     }
@@ -415,7 +512,10 @@ impl ProfilePage {
         // Something further down can change without moving what is being read.
         if rows != self.rows {
             let same = rows.iter().zip(&self.rows).take_while(|(a, b)| a == b).count();
-            self.list.splice(same..self.rows.len(), rows.len() - same);
+            // Nor does something further up, such as a folded month.
+            let after =
+                rows[same..].iter().rev().zip(self.rows[same..].iter().rev()).take_while(|(a, b)| a == b).count();
+            self.list.splice(same..self.rows.len() - after, rows.len() - same - after);
             self.rows = rows;
         }
         self.list.remeasure();
@@ -822,7 +922,7 @@ impl ProfilePage {
                         .text_color(color(p.fg_muted))
                         .child(one_line(repo.description.as_deref().unwrap_or_default())),
                 )
-                .child(lists::numbers(repo, cx))
+                .child(lists::numbers(self.account, repo, format!("pinned-{i}"), cx))
         });
         let heading = if showcase.has_pinned_items { "Pinned" } else { "Popular repositories" };
         vstack(8.)
@@ -865,77 +965,7 @@ impl ProfilePage {
         let beside = width > 700. && !years.is_empty();
         let room = if beside { width - 120. } else { width };
         self.calendar.update(cx, |view, _| view.width = room);
-        let orgs: Vec<_> = profile.organizations.nodes.iter().flatten().filter(|o| !o.id.is_empty()).take(20).collect();
-        let hidden = self.calendar.read(cx).hide_overview;
-        let view = cx.weak_entity();
-        let settings = Button::new("contribution-settings")
-            .small()
-            .ghost()
-            .label("Contribution settings")
-            .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
-                let view = view.clone();
-                menu.item(PopupMenuItem::new("Activity overview").checked(!hidden).on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        let _ = hub(cx).read(cx).store.set_setting("profile.hide_overview", &!hidden);
-                        this.calendar.update(cx, |v, cx| {
-                            v.hide_overview = !hidden;
-                            cx.notify();
-                        });
-                        cx.notify();
-                    });
-                }))
-            });
-        let buttons = orgs
-            .iter()
-            .take(3)
-            .enumerate()
-            .map(|(i, o)| {
-                let id = o.id.clone();
-                let active = self.organization.as_ref() == Some(&id);
-                hstack(2.).child(avatar(self.account, &o.avatar_url, 16., cx)).child(
-                    Button::new(("org-filter", i)).small().selected(active).label(o.login.clone()).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.organization = (!active).then(|| id.clone());
-                            this.set_year(this.year, cx);
-                        }),
-                    ),
-                )
-            })
-            .collect::<Vec<_>>();
-        let extra = orgs.iter().skip(3).map(|o| (o.login.clone(), o.id.clone())).collect::<Vec<_>>();
-        let selected = self.organization.clone();
-        let view = cx.weak_entity();
-        let controls = hstack(4.)
-            .flex_wrap()
-            .children(buttons)
-            .when(!extra.is_empty(), |d| {
-                let label = extra
-                    .iter()
-                    .find(|(_, id)| Some(id) == selected.as_ref())
-                    .map_or_else(|| "More".to_owned(), |(name, _)| name.clone());
-                d.child(Button::new("more-organizations").small().label(label).dropdown_caret(true).dropdown_menu(
-                    move |mut menu, _, _| {
-                        for (name, id) in &extra {
-                            let view = view.clone();
-                            let active = selected.as_ref() == Some(id);
-                            let id = id.clone();
-                            menu = menu.item(PopupMenuItem::new(name.clone()).checked(active).on_click(
-                                move |_, _, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.organization = (!active).then(|| id.clone());
-                                        this.set_year(this.year, cx);
-                                    });
-                                },
-                            ));
-                        }
-                        menu
-                    },
-                ))
-            })
-            .child(div().flex_1())
-            .child(settings);
-        let card = vstack(8.).w(px(room)).flex_none().child(controls).child(self.calendar.clone());
+        let card = div().w(px(room)).flex_none().child(self.calendar.clone());
         if beside {
             div().flex().gap(px(24.)).pb(px(24.)).child(card).child(vstack(4.).children(years)).into_any_element()
         } else {
@@ -971,6 +1001,10 @@ impl ProfilePage {
 
     fn row(&mut self, index: usize, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.palette();
+        // There are many of these, so they do without a copy of the profile.
+        if let Some(&Row::Activity { period, part, last }) = self.rows.get(index) {
+            return self.activity_row(period, part, last, cx);
+        }
         let (Some(row), Some(profile)) = (self.rows.get(index).copied(), self.profile.clone()) else {
             return div().into_any_element();
         };
@@ -979,8 +1013,7 @@ impl ProfilePage {
             Row::ReadmeBlock(b) => self.readme_block(b, width, window, cx),
             Row::Pinned => self.pinned(&profile, width, cx),
             Row::Calendar => self.calendar_row(&profile, width, cx),
-            Row::Day => self.day_row(cx),
-            Row::Month(back) => self.month_row(back, cx),
+            Row::Activity { period, part, last } => self.activity_row(period, part, last, cx),
             Row::MoreMonths => div()
                 .pb(px(32.))
                 .child(
@@ -1166,6 +1199,7 @@ impl Render for ProfilePage {
             .bg(color(p.bg_default))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| {
                 this.ask(0, cx);
+                hub(cx).read(cx).engine.refresh_images(this.account);
                 if let Some(people) = &this.org_people {
                     people.read(cx).refresh(0, cx);
                 }
@@ -1199,8 +1233,12 @@ impl Render for ProfilePage {
         let Some(profile) = self.profile.clone() else {
             return page.flex().flex_col().child(self.nothing_yet(cx));
         };
-        // The same sizes as github.com: at most 1280 wide, with a column on one side.
-        let whole = (f32::from(window.viewport_size().width) - 64.).clamp(320., 1216.);
+        // The same sizes as github.com by default, or wider when configured in settings.
+        let avail = (f32::from(window.viewport_size().width) - 64.).max(320.);
+        let whole = match crate::bits::page_max_width_for(hub(cx).read(cx).settings.view.width) {
+            Some(max) => avail.min(max),
+            None => avail,
+        };
         let org = profile.is_org();
         let side = if org { self.tab == ProfileTab::Overview && whole > 900. } else { whole > 640. };
         let width = if side { whole - SIDE - 24. } else { whole };
@@ -1262,8 +1300,35 @@ impl Render for ProfilePage {
                         .into_any_element(),
                 })
         };
+        let shows_list = self.tab != ProfileTab::Packages
+            && !(org && matches!(self.tab, ProfileTab::People | ProfileTab::Teams))
+            && self.projects.is_none()
+            && self.empty_list(cx).is_none();
         let refused_strip = refused::banners(&self.refused_changes(cx), cx)
             .map(|strip| div().flex_none().w(px(whole)).pt(px(16.)).child(strip));
+        let body = div()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(whole))
+                    .h_full()
+                    .flex()
+                    .gap(px(24.))
+                    .when(org && self.tab == ProfileTab::Overview, |d| d.pt(px(20.)))
+                    .when(side && !org, |d| d.child(self.side(&profile, cx)))
+                    .child(main)
+                    .when(side && org, |d| d.child(self.org_side(&profile, cx))),
+            )
+            // The list lives inside the centered column, so the scrollbar needs the full-width
+            // overlay's bounds to sit at the window edge instead of floating over the content.
+            .when(shows_list, |d| {
+                d.child(div().absolute().inset_0().child(Scrollbar::vertical(&self.list).viewport_from_layout()))
+            });
         page.flex()
             .flex_col()
             .items_center()
@@ -1273,162 +1338,127 @@ impl Render for ProfilePage {
                 d.child(head.child(div().w(px(whole)).child(self.org_head(&profile, cx))))
             })
             .children(refused_strip)
-            .child(
-                div()
-                    .w(px(whole))
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .gap(px(24.))
-                    .when(org && self.tab == ProfileTab::Overview, |d| d.pt(px(20.)))
-                    .when(side && !org, |d| d.child(self.side(&profile, cx)))
-                    .child(main)
-                    .when(side && org, |d| d.child(self.org_side(&profile, cx))),
-            )
-            .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.list)))
-    }
-}
-
-struct Overview {
-    shares: Option<[u64; 4]>,
-    repos: Vec<String>,
-    complete: bool,
-}
-
-impl Overview {
-    fn new(c: &Contributions) -> Self {
-        let mut seen = HashSet::new();
-        let repos = c
-            .commit_contributions_by_repository
-            .iter()
-            .map(|r| &r.repository)
-            .chain(c.issue_contributions_by_repository.iter().map(|r| &r.repository))
-            .chain(c.pull_request_contributions_by_repository.iter().map(|r| &r.repository))
-            .chain(c.pull_request_review_contributions_by_repository.iter().map(|r| &r.repository))
-            .map(|r| &r.name_with_owner)
-            .filter(|name| !name.is_empty() && seen.insert(name.to_ascii_lowercase()))
-            .cloned()
-            .collect();
-        let complete = [
-            c.commit_contributions_by_repository.len(),
-            c.issue_contributions_by_repository.len(),
-            c.pull_request_contributions_by_repository.len(),
-            c.pull_request_review_contributions_by_repository.len(),
-        ]
-        .into_iter()
-        .all(|n| n < 10);
-        let shares = (|| {
-            let counts = [
-                c.total_pull_request_review_contributions?,
-                c.total_issue_contributions?,
-                c.total_pull_request_contributions?,
-                c.total_commit_contributions?,
-            ]
-            .map(u128::from);
-            let total = counts.iter().sum::<u128>();
-            Some(counts.map(|n| ((100 * n + total / 2) / total.max(1)) as u64))
-        })();
-        Self { shares, repos, complete }
-    }
-
-    fn draw(&self, account: u64, width: f32, cx: &App) -> Div {
-        let p = cx.palette();
-        let mut links = vstack(5.).min_w_0().child(strong("Activity overview"));
-        if !self.repos.is_empty() {
-            links = links.child("Contributed to");
-            for (i, name) in self.repos.iter().take(3).enumerate() {
-                links = links.child(
-                    leads_to(
-                        div().id(("overview-repo", i)).role(Role::Link).aria_label(name.clone()),
-                        account,
-                        Route::Repo(name.clone()),
-                    )
-                    .text_color(color(p.fg_link))
-                    .truncate()
-                    .child(name.clone()),
-                );
-            }
-            if self.complete && self.repos.len() > 3 {
-                links = links.child(format!("and {} more", self.repos.len() - 3));
-            }
-        }
-        let chart = match self.shares {
-            None => div().child("Breakdown unavailable"),
-            Some([0, 0, 0, 0]) => div().child("No activity in this period"),
-            Some([reviews, issues, pulls, commits]) => {
-                let accent = color(p.fg_success);
-                let plot = canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, _| {
-                        let center = bounds.center();
-                        let at = |x: f32, y: f32| center + point(px(x), px(y));
-                        for (r, i, p, c, tint) in [
-                            (48., 48., 48., 48., accent.opacity(0.12)),
-                            (
-                                reviews as f32 * 0.48,
-                                issues as f32 * 0.48,
-                                pulls as f32 * 0.48,
-                                commits as f32 * 0.48,
-                                accent.opacity(0.8),
-                            ),
-                        ] {
-                            let mut path = PathBuilder::fill();
-                            path.move_to(at(0., -r));
-                            path.line_to(at(i, 0.));
-                            path.line_to(at(0., p));
-                            path.line_to(at(-c, 0.));
-                            path.close();
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, tint);
-                            }
-                        }
-                    },
-                )
-                .size(px(96.))
-                .flex_none();
-                vstack(2.)
-                    .items_center()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .child(format!("Code review {reviews}%"))
-                    .child(
-                        hstack(4.)
-                            .child(div().w(px(85.)).text_right().child(format!("{commits}% commits")))
-                            .child(plot)
-                            .child(div().w(px(85.)).child(format!("Issues {issues}%"))),
-                    )
-                    .child(format!("Pull requests {pulls}%"))
-            }
-        };
-        div()
-            .flex()
-            .when(width < 550., |d| d.flex_col())
-            .gap(px(12.))
-            .justify_between()
-            .mt(px(12.))
-            .pt(px(12.))
-            .border_t_1()
-            .border_color(color(p.border_muted))
-            .child(links)
-            .child(chart)
+            .child(body)
     }
 }
 
 #[cfg(test)]
-mod overview_tests {
-    use super::*;
+mod tests {
     use core::prelude::v1::test;
-    #[test]
-    fn overview_uses_totals_excludes_restricted_counts_and_deduplicates_repos() {
-        let mut c = Contributions::default();
-        assert_eq!(Overview::new(&c).shares, None);
-        c=serde_json::from_str(r#"{"totalCommitContributions":89,"totalPullRequestContributions":10,"totalPullRequestReviewContributions":0,"totalIssueContributions":1,"restrictedContributionsCount":90,"commitContributionsByRepository":[{"repository":{"nameWithOwner":"a/b"}}],"issueContributionsByRepository":[{"repository":{"nameWithOwner":"A/B"}}]}"#).unwrap();
-        let overview = Overview::new(&c);
-        assert_eq!(overview.shares, Some([0, 1, 10, 89]));
-        assert_eq!(overview.repos, ["a/b"]);
-        c.total_commit_contributions = Some(0);
-        c.total_issue_contributions = Some(0);
-        c.total_pull_request_contributions = Some(0);
-        assert_eq!(Overview::new(&c).shares, Some([0; 4]));
+
+    use crate::code::testing;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn vertical_scrollbar_sits_at_window_right_edge_outside_centered_column(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        let handle = cx.open_window(size(px(1600.), px(600.)), |window, cx| {
+            ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx)
+        });
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        testing::until(&mut vcx, "profile overview loaded", |cx| {
+            handle
+                .read_with(cx, |page, _| {
+                    page.profile.is_some()
+                        && page.calendar_data.is_some()
+                        && page.months.first().and_then(Option::as_ref).is_some()
+                })
+                .unwrap()
+        });
+        vcx.run_until_parked();
+
+        // Confirm the list viewport ends well inside the 1600px window (centered column).
+        let list_right = handle.read_with(&vcx, |page, _| page.list.viewport_bounds().right()).unwrap();
+        assert!(list_right < px(1500.), "expected centered column inside 1600px window, got {list_right:?}");
+
+        // Scroll slightly so the scrollbar becomes visible (default mode is Scrolling).
+        vcx.simulate_event(ScrollEvent {
+            position: point(list_right - px(100.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+
+        let before = handle.read_with(&vcx, |page, _| page.list.scroll_px_offset_for_scrollbar().y).unwrap();
+        // Click near the bottom of the scrollbar track at the window's right edge (x = 1594),
+        // well past `list_right`. Only a viewport_from_layout scrollbar handles clicks here.
+        let edge = point(px(1594.), px(520.));
+        vcx.simulate_mouse_move(edge, None, Modifiers::none());
+        vcx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+
+        let after = handle.read_with(&vcx, |page, _| page.list.scroll_px_offset_for_scrollbar().y).unwrap();
+        assert!(
+            after < before,
+            "clicking scrollbar at window right edge should scroll list: before={before:?} after={after:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn profile_readme_respects_show_collapsed_and_hide(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let github = testing::demo(dir.path(), cx);
+        let (view, vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(vcx, "profile readme loaded", |vcx| {
+            view.read_with(vcx, |page, _| page.rows.contains(&Row::ReadmeHead) && !page.readme.is_empty())
+        });
+        assert!(view.read_with(vcx, |page, _| page.rows.iter().any(|r| matches!(r, Row::ReadmeBlock(_)))));
+
+        // Collapsed keeps only the header row until expanded.
+        vcx.update(|_, cx| {
+            crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "readme"], "collapsed", cx))
+        });
+        vcx.run_until_parked();
+        assert!(view.read_with(vcx, |page, _| page.rows.contains(&Row::ReadmeHead)));
+        assert!(!view.read_with(vcx, |page, _| page.rows.iter().any(|r| matches!(r, Row::ReadmeBlock(_)))));
+
+        view.update(vcx, |page, cx| page.toggle_readme(cx));
+        vcx.run_until_parked();
+        assert!(view.read_with(vcx, |page, _| page.rows.iter().any(|r| matches!(r, Row::ReadmeBlock(_)))));
+
+        // Hide removes the README completely and skips fetching it on a fresh profile page.
+        vcx.update(|_, cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "readme"], "hide", cx)));
+        vcx.run_until_parked();
+        assert!(!view.read_with(vcx, |page, _| page.rows.contains(&Row::ReadmeHead)));
+
+        github.clear_requests();
+        let (hidden_view, hidden_vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(hidden_vcx, "hidden profile loaded", |vcx| {
+            hidden_view.read_with(vcx, |page, _| page.profile.is_some())
+        });
+        assert!(!hidden_view.read_with(hidden_vcx, |page, _| page.rows.contains(&Row::ReadmeHead)));
+        assert!(
+            !github.requests().iter().any(|r| r.path.contains("/readme")),
+            "expected no profile README request when profile.readme = hide"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn profile_contribution_graph_can_be_hidden(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let github = testing::demo(dir.path(), cx);
+        let (view, vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(vcx, "calendar loaded", |vcx| view.read_with(vcx, |p, _| p.rows.contains(&Row::Calendar)));
+
+        vcx.update(|_, cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "show_graph"], false, cx)));
+        vcx.run_until_parked();
+        assert!(!view.read_with(vcx, |p, _| p.rows.contains(&Row::Calendar)));
+        assert!(!view.read_with(vcx, |p, _| p.rows.iter().any(|r| matches!(r, Row::Activity { .. }))));
+
+        github.clear_requests();
+        let (hidden_view, hidden_vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(hidden_vcx, "profile loaded", |vcx| hidden_view.read_with(vcx, |p, _| p.profile.is_some()));
+        assert!(!hidden_view.read_with(hidden_vcx, |p, _| p.rows.contains(&Row::Calendar)));
+        assert!(
+            !github.requests().iter().any(|r| r.body.contains("Calendar") || r.body.contains("Activity")),
+            "expected no calendar/activity requests when profile.show_graph = false"
+        );
     }
 }

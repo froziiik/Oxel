@@ -220,6 +220,7 @@ pub(super) struct Files {
     /// Per-page override chosen from the toolbar menu; `None` follows `settings.diff.view`.
     split_override: Option<bool>,
     show_tree: bool,
+    tree_override: Option<bool>,
     /// Last known content width for `diff.view = "width"`.
     last_width: f32,
     /// Tab width the current syntax colors were built with.
@@ -265,6 +266,7 @@ pub(super) struct Files {
     notes: HashMap<String, Vec<Annotation>>,
     marked_by: Vec<u64>,
     show_notes: bool,
+    collapse_generated: bool,
     /// Files that pass the filter. `None` when the tree has to be made anew.
     order: Option<Vec<usize>>,
     /// How many files are viewed, how many renamed files are hidden, and how many comments each has.
@@ -300,6 +302,7 @@ impl Files {
             split: false,
             split_override: None,
             show_tree: true,
+            tree_override: None,
             last_width: 0.,
             tab_width: 4,
             folded: HashMap::new(),
@@ -327,6 +330,7 @@ impl Files {
             notes: HashMap::new(),
             marked_by: vec![],
             show_notes: true,
+            collapse_generated: true,
             order: None,
             viewed: 0,
             hidden_renamed: 0,
@@ -386,6 +390,7 @@ impl ThreadPage {
             draft.commit = self.model.sha().into();
         }
         let cfg = diff_look::current(cx);
+        files.show_tree = cfg.file_tree;
         let total = f32::from(window.viewport_size().width);
         let show_tree = files.show_tree && total >= 900.;
         let width = total - if show_tree { TREE } else { 0. } - f32::from(gutter(window)) * 2.;
@@ -393,7 +398,8 @@ impl ThreadPage {
         files.split = diff_look::is_split(cfg.view, width);
         files.quiet = cfg.hide_whitespace;
         files.tab_width = cfg.tab_width;
-        files.show_notes = store.setting("diff_marks").ok().flatten().unwrap_or(true);
+        files.show_notes = cfg.check_marks;
+        files.collapse_generated = cfg.collapse_generated;
         self.files = Some(files);
         self.load_files(cx);
     }
@@ -415,6 +421,18 @@ impl ThreadPage {
                 state.split = next_split;
                 rearrange = true;
             }
+        }
+        if state.tree_override.is_none() && state.show_tree != cfg.file_tree {
+            state.show_tree = cfg.file_tree;
+            state.list.remeasure();
+        }
+        if state.show_notes != cfg.check_marks {
+            state.show_notes = cfg.check_marks;
+            rearrange = true;
+        }
+        if state.collapse_generated != cfg.collapse_generated {
+            state.collapse_generated = cfg.collapse_generated;
+            rearrange = true;
         }
         if state.tab_width != cfg.tab_width {
             state.tab_width = cfg.tab_width;
@@ -551,7 +569,11 @@ impl ThreadPage {
             if !file.packages.is_empty() {
                 rows.push(FileRow::Packages(f));
             }
-            if file.dull.is_some() && !file.diff.rows.is_empty() && !state.opened.contains(path) {
+            if state.collapse_generated
+                && file.dull.is_some()
+                && !file.diff.rows.is_empty()
+                && !state.opened.contains(path)
+            {
                 rows.push(FileRow::Closed(f));
                 rows.extend(pending_left.into_iter().flat_map(pending_rows));
                 rows.push(FileRow::End(f));
@@ -829,6 +851,10 @@ impl ThreadPage {
                 state.split = next_split;
                 need_arrange = true;
             }
+        }
+        if state.tree_override.is_none() && state.show_tree != cfg.file_tree {
+            state.show_tree = cfg.file_tree;
+            state.list.remeasure();
         }
         if state.tab_width != cfg.tab_width {
             state.tab_width = cfg.tab_width;

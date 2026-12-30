@@ -454,8 +454,8 @@ impl CodePage {
             .when(first && i == 0, |d| d.border_t_1().rounded_t(px(6.)))
             .when(last, |d| d.rounded_b(px(6.)))
             .when(selected, |d| d.bg(color(p.control_transparent_bg_selected)))
-            .when_some(entry_route, |d, route| {
-                let d = crate::bits::link_menu(d, self.account, route);
+            .when_some(entry_route, |d, route| crate::bits::link_menu(d, self.account, route))
+            .when(clickable, |d| {
                 d.cursor_pointer().hover(|s| s.bg(color(p.control_transparent_bg_hover))).on_click(cx.listener(
                     move |this, e: &ClickEvent, window, cx| {
                         this.open_entry(i, e.modifiers().secondary(cx), window, cx);

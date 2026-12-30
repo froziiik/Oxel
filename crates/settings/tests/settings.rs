@@ -1058,3 +1058,241 @@ context = 3 # lines
     assert!(reloaded.diff.hide_whitespace);
     assert_eq!(reloaded.diff.context, 7);
 }
+
+#[test]
+fn link_addresses_show_unless_turned_off() {
+    assert!(Settings::parse("").0.view.link_addresses);
+    let (s, problems) = Settings::parse("[view]\nlink_addresses = false");
+    assert!(problems.is_empty());
+    assert!(!s.view.link_addresses);
+    let (s, problems) = Settings::parse("[view]\nlink_addresses = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.view.link_addresses);
+}
+
+#[test]
+fn profile_readme_parses_show_collapsed_and_hide() {
+    use settings::ReadmeDisplay;
+    assert_eq!(Settings::parse("").0.profile.readme, ReadmeDisplay::Show);
+    let (s, problems) = Settings::parse("[profile]\nreadme = 'collapsed'");
+    assert!(problems.is_empty());
+    assert_eq!(s.profile.readme, ReadmeDisplay::Collapsed);
+    let (s, problems) = Settings::parse("[profile]\nreadme = 'hide'");
+    assert!(problems.is_empty());
+    assert_eq!(s.profile.readme, ReadmeDisplay::Hide);
+    let (s, problems) = Settings::parse("[profile]\nreadme = 'maybe'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.profile.readme, ReadmeDisplay::Show);
+}
+
+#[test]
+fn profile_show_graph_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.profile.show_graph);
+    let (s, problems) = Settings::parse("[profile]\nshow_graph = false");
+    assert!(problems.is_empty());
+    assert!(!s.profile.show_graph);
+    let (s, problems) = Settings::parse("[profile]\nshow_graph = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.profile.show_graph);
+}
+
+#[test]
+fn profile_show_overview_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.profile.show_overview);
+    let (s, problems) = Settings::parse("[profile]\nshow_overview = false");
+    assert!(problems.is_empty());
+    assert!(!s.profile.show_overview);
+    let (s, problems) = Settings::parse("[profile]\nshow_overview = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.profile.show_overview);
+}
+
+#[test]
+fn profile_default_tab_parses_overview_and_repositories() {
+    use settings::ProfileDefaultTab;
+    assert_eq!(Settings::parse("").0.profile.default_tab, ProfileDefaultTab::Overview);
+    let (s, problems) = Settings::parse("[profile]\ndefault_tab = 'repositories'");
+    assert!(problems.is_empty());
+    assert_eq!(s.profile.default_tab, ProfileDefaultTab::Repositories);
+    let (s, problems) = Settings::parse("[profile]\ndefault_tab = 'stars'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.profile.default_tab, ProfileDefaultTab::Overview);
+}
+
+#[test]
+fn hover_card_kinds_default_on_and_validate() {
+    let def = Settings::parse("").0.cards;
+    assert!(
+        def.enabled
+            && def.people
+            && def.repositories
+            && def.issues_and_pulls
+            && def.commits
+            && def.teams
+            && def.labels
+            && def.milestones
+    );
+    let (s, problems) = Settings::parse(
+        "[cards]\nenabled = false\npeople = false\nrepositories = false\nissues_and_pulls = false\ncommits = false\nteams = false\nlabels = false\nmilestones = false",
+    );
+    assert!(problems.is_empty());
+    assert!(
+        !s.cards.enabled
+            && !s.cards.people
+            && !s.cards.repositories
+            && !s.cards.issues_and_pulls
+            && !s.cards.commits
+            && !s.cards.teams
+            && !s.cards.labels
+            && !s.cards.milestones
+    );
+    let (s, problems) = Settings::parse("[cards]\npeople = 'nope'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.cards.people);
+}
+
+#[test]
+fn view_width_parses_default_wide_and_full() {
+    use settings::PageWidth;
+    assert_eq!(Settings::parse("").0.view.width, PageWidth::Default);
+    let (s, problems) = Settings::parse("[view]\nwidth = 'wide'");
+    assert!(problems.is_empty());
+    assert_eq!(s.view.width, PageWidth::Wide);
+    let (s, problems) = Settings::parse("[view]\nwidth = 'full'");
+    assert!(problems.is_empty());
+    assert_eq!(s.view.width, PageWidth::Full);
+    let (s, problems) = Settings::parse("[view]\nwidth = 'narrow'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.view.width, PageWidth::Default);
+}
+
+#[test]
+fn view_animate_images_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.view.animate_images);
+    let (s, problems) = Settings::parse("[view]\nanimate_images = false");
+    assert!(problems.is_empty());
+    assert!(!s.view.animate_images);
+    let (s, problems) = Settings::parse("[view]\nanimate_images = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.view.animate_images);
+}
+
+#[test]
+fn view_preload_lists_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.view.preload_lists);
+    let (s, problems) = Settings::parse("[view]\npreload_lists = false");
+    assert!(problems.is_empty());
+    assert!(!s.view.preload_lists);
+    let (s, problems) = Settings::parse("[view]\npreload_lists = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.view.preload_lists);
+}
+
+#[test]
+fn time_format_parses_24h_and_12h() {
+    use settings::TimeFormat;
+    assert_eq!(Settings::parse("").0.time_format, TimeFormat::TwentyFour);
+    let (s, problems) = Settings::parse("time_format = '12h'");
+    assert!(problems.is_empty());
+    assert_eq!(s.time_format, TimeFormat::Twelve);
+    let (s, problems) = Settings::parse("time_format = '24h'");
+    assert!(problems.is_empty());
+    assert_eq!(s.time_format, TimeFormat::TwentyFour);
+    let (s, problems) = Settings::parse("time_format = 'ampm'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.time_format, TimeFormat::TwentyFour);
+}
+
+#[test]
+fn code_wrap_lines_defaults_off_and_validates() {
+    assert!(!Settings::parse("").0.code.wrap_lines);
+    let (s, problems) = Settings::parse("[code]\nwrap_lines = true");
+    assert!(problems.is_empty());
+    assert!(s.code.wrap_lines);
+    let (s, problems) = Settings::parse("[code]\nwrap_lines = 'yes'");
+    assert_eq!(problems.len(), 1);
+    assert!(!s.code.wrap_lines);
+}
+
+#[test]
+fn code_file_tree_defaults_off_and_validates() {
+    assert!(!Settings::parse("").0.code.file_tree);
+    let (s, problems) = Settings::parse("[code]\nfile_tree = true");
+    assert!(problems.is_empty());
+    assert!(s.code.file_tree);
+    let (s, problems) = Settings::parse("[code]\nfile_tree = 'yes'");
+    assert_eq!(problems.len(), 1);
+    assert!(!s.code.file_tree);
+}
+
+#[test]
+fn code_readme_parses_show_collapsed_and_hide() {
+    use settings::ReadmeDisplay;
+    assert_eq!(Settings::parse("").0.code.readme, ReadmeDisplay::Show);
+    let (s, problems) = Settings::parse("[code]\nreadme = 'collapsed'");
+    assert!(problems.is_empty());
+    assert_eq!(s.code.readme, ReadmeDisplay::Collapsed);
+    let (s, problems) = Settings::parse("[code]\nreadme = 'hide'");
+    assert!(problems.is_empty());
+    assert_eq!(s.code.readme, ReadmeDisplay::Hide);
+    let (s, problems) = Settings::parse("[code]\nreadme = 'bogus'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.code.readme, ReadmeDisplay::Show);
+}
+
+#[test]
+fn diff_file_tree_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.diff.file_tree);
+    let (s, problems) = Settings::parse("[diff]\nfile_tree = false");
+    assert!(problems.is_empty());
+    assert!(!s.diff.file_tree);
+    let (s, problems) = Settings::parse("[diff]\nfile_tree = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.diff.file_tree);
+}
+
+#[test]
+fn diff_check_marks_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.diff.check_marks);
+    let (s, problems) = Settings::parse("[diff]\ncheck_marks = false");
+    assert!(problems.is_empty());
+    assert!(!s.diff.check_marks);
+    let (s, problems) = Settings::parse("[diff]\ncheck_marks = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.diff.check_marks);
+}
+
+#[test]
+fn diff_collapse_generated_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.diff.collapse_generated);
+    let (s, problems) = Settings::parse("[diff]\ncollapse_generated = false");
+    assert!(problems.is_empty());
+    assert!(!s.diff.collapse_generated);
+    let (s, problems) = Settings::parse("[diff]\ncollapse_generated = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.diff.collapse_generated);
+}
+
+#[test]
+fn pulls_default_tab_parses_conversation_and_files() {
+    use settings::PullDefaultTab;
+    assert_eq!(Settings::parse("").0.pulls.default_tab, PullDefaultTab::Conversation);
+    let (s, problems) = Settings::parse("[pulls]\ndefault_tab = 'files'");
+    assert!(problems.is_empty());
+    assert_eq!(s.pulls.default_tab, PullDefaultTab::Files);
+    let (s, problems) = Settings::parse("[pulls]\ndefault_tab = 'commits'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.pulls.default_tab, PullDefaultTab::Conversation);
+}
+
+#[test]
+fn home_sections_default_on_and_validate() {
+    let def = Settings::parse("").0.home;
+    assert!(def.show_sidebar && def.show_feed && def.show_recent);
+    let (s, problems) = Settings::parse("[home]\nshow_sidebar = false\nshow_feed = false\nshow_recent = false");
+    assert!(problems.is_empty());
+    assert!(!s.home.show_sidebar && !s.home.show_feed && !s.home.show_recent);
+    let (s, problems) = Settings::parse("[home]\nshow_feed = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.home.show_feed);
+}

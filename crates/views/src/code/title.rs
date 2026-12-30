@@ -17,7 +17,8 @@ use ui::{
 use super::format_count;
 use crate::{
     How, PageAction, Route,
-    bits::{counter, heading, hstack, leads_to, page_row, tag},
+    bits::{counter, has_profile, heading, hstack, leads_to, page_row, tag},
+    cards::{self, Subject},
     hub, picture,
     repos::{fork, git_address},
 };
@@ -192,9 +193,14 @@ pub fn repo_title(account: u64, repo: &str, star_focus: Option<&FocusHandle>, cx
     let head = hub(cx).read(cx).repo_head(account, repo);
     let full = repo.to_owned();
     let copy_name = full.clone();
-    let title = heading(String::new())
+    // Not `heading`, which would put a line of its own text above the name.
+    let title = div()
         .flex_initial()
         .min_w_0()
+        .text_size(px(20.))
+        .line_height(px(32.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .debug_selector(|| "repository-name".into())
         .id("repository-name")
         .aria_label(repo.to_owned())
         .role(Role::Heading)
@@ -230,7 +236,7 @@ pub fn repo_title(account: u64, repo: &str, star_focus: Option<&FocusHandle>, cx
 
     // The number is a link of its own, to the people it counts.
     let who = |id: &'static str, count: u64, what: &str, route: Route| {
-        let who = leads_to(counter(format_count(count), p).id(id), account, route);
+        let who = leads_to(counter(format_count(count), p).id(id).debug_selector(move || id.into()), account, route);
         let who = who.aria_label(format!("{count} {what}")).hover(|s| s.text_color(color(p.fg_link)));
         who.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     };
@@ -295,7 +301,16 @@ pub fn repo_title(account: u64, repo: &str, star_focus: Option<&FocusHandle>, cx
         })
         .child(star)
         .child(crate::profile::repo_star_menu(account, repo, starred, cx));
-    row.child(picture(account, &head.owner.avatar_url, 24., 6., cx))
+    let owner = repo.split('/').next().unwrap_or_default();
+    let owner_pic = picture(account, &head.owner.avatar_url, 24., 6., cx);
+    let owner_avatar = if has_profile(owner) {
+        let link = div().id("repo-owner-avatar").aria_label(owner.to_owned()).flex_none();
+        let link = leads_to(link, account, Route::profile(owner)).child(owner_pic);
+        cards::pointed(link, account, Subject::Person { login: owner.to_owned() }).into_any_element()
+    } else {
+        owner_pic
+    };
+    row.child(owner_avatar)
         .child(title)
         .child(tag(kind, tint.0, tint.1))
         .children(parent)
@@ -325,4 +340,69 @@ pub fn releases_or_tags(account: u64, repo: &str, tags: bool, new: Option<Button
     let row = hstack(4.).child(releases).child(one("tags", Octicon::Tag, "Tags", tags, Route::Tags(repo.into())));
     let row = row.child(div().flex_1()).children(new);
     page_row(window, row).flex_none().pt(px(16.)).pb(px(8.))
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use crate::code::testing;
+
+    use super::*;
+
+    struct Head;
+
+    impl Render for Head {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            repo_title(1, "acme/rocket", None, cx).debug_selector(|| "repository-head".into())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_name_is_one_line_in_the_middle_of_its_row(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        let (_, vcx) = cx.add_window_view(|_, _| Head);
+        vcx.run_until_parked();
+        let row = vcx.debug_bounds("repository-head").unwrap();
+        let name = vcx.debug_bounds("repository-name").unwrap();
+        assert_eq!(name.size.height, px(32.));
+        assert!((name.center().y - row.center().y).abs() <= px(1.));
+    }
+
+    #[gpui_kit::test]
+    fn clicking_watch_fork_and_star_counters_opens_their_people_pages(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        cx.update(|cx| {
+            hub(cx).read(cx).engine.want(1, sync::profile::repo_head("acme/rocket"), Priority::Now, 0);
+        });
+        testing::until(cx, "repo head loaded", |cx| {
+            cx.read(|cx| hub(cx).read(cx).repo_head(1, "acme/rocket").is_some())
+        });
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Route>::new()));
+        cx.update(|cx| {
+            let shared = hub(cx).clone();
+            let opened = opened.clone();
+            cx.subscribe(&shared, move |_, open: &crate::Open, _| {
+                opened.borrow_mut().push(open.place.route.clone());
+            })
+            .detach();
+        });
+        let (_, vcx) = cx.add_window_view(|_, _| Head);
+        vcx.run_until_parked();
+
+        for (selector, expected) in [
+            ("watchers", Route::Watchers("acme/rocket".into())),
+            ("forks", Route::Forks("acme/rocket".into())),
+            ("stargazers", Route::Stargazers("acme/rocket".into())),
+        ] {
+            let bounds = vcx.debug_bounds(selector).unwrap();
+            vcx.simulate_click(bounds.center(), Modifiers::none());
+            vcx.run_until_parked();
+            assert_eq!(opened.borrow().last(), Some(&expected), "clicking {selector}");
+        }
+        let outbox = vcx.read(|cx| hub(cx).read(cx).store.outbox(Some(1)).unwrap());
+        assert!(outbox.is_empty(), "clicking counters must not trigger star or watch mutations");
+    }
 }

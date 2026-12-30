@@ -149,18 +149,14 @@ impl LocalPage {
             lines = lines.child(div().px(px(16.)).child(format!("{more} more lines. Open the file to see them.")));
         }
         Some(
-            div()
-                .id("filled-in")
-                .flex_1()
-                .min_h_0()
-                .overflow_scroll()
-                .py(px(12.))
-                .child(if diff.is_empty() {
+            ui::guards_horizontal_scroll(div().id("filled-in").flex_1().min_h_0().overflow_scroll().py(px(12.)).child(
+                if diff.is_empty() {
                     div().px(px(16.)).child("The file is the same as our side.").into_any_element()
                 } else {
                     lines.into_any_element()
-                })
-                .into_any_element(),
+                },
+            ))
+            .into_any_element(),
         )
     }
 
@@ -230,16 +226,18 @@ impl LocalPage {
         window.open_dialog(cx, move |dialog, _, cx| {
             let p = cx.palette();
             let code = |id: &'static str, text: String| {
-                div()
-                    .id(id)
-                    .max_h(px(220.))
-                    .overflow_scroll()
-                    .p(px(8.))
-                    .rounded(px(6.))
-                    .bg(color(p.bg_muted))
-                    .font_family(cx.look().code_font.clone())
-                    .text_size(px(12.))
-                    .child(text)
+                ui::guards_horizontal_scroll(
+                    div()
+                        .id(id)
+                        .max_h(px(220.))
+                        .overflow_scroll()
+                        .p(px(8.))
+                        .rounded(px(6.))
+                        .bg(color(p.bg_muted))
+                        .font_family(cx.look().code_font.clone())
+                        .text_size(px(12.))
+                        .child(text),
+                )
             };
             let solved = match &solution {
                 Some(text) if text.trim().is_empty() => {

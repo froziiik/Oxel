@@ -34,6 +34,7 @@ OXEL_HOME=/tmp/oxel-demo OXEL_GITHUB=http://127.0.0.1:4810 OXEL_FAKE_TOKENS=1:de
   takes five seconds.
 - `demo/long.rs` is `moonbase/api#109`, an issue with 1,000 comments. `thread/long_checks.rs` measures how long it takes to open
   (run it with `--nocapture`).
+- `priya-ops` has as many contributions in every month as Oxel asks for, to test how a long profile scrolls.
 - `demo/walled.rs` is an organization that keeps Oxel out. Reaching it through `gh` needs the stand-in `crates/gh/tests/fake_gh.sh`: set
   `path` in the `[gh]` part of the settings to it.
 - `POST /demo/push/OWNER/REPO/NUMBER` to the demo is a force push to that pull request.

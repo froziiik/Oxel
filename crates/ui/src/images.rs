@@ -5,14 +5,29 @@ mod animation;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    path::Path,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use gpui_kit::{
     App, Asset, EntityId, ImageAssetLoader, ImageCache, ImageCacheError, RenderImage, Resource, Task, Window,
 };
+
+static ANIMATE_IMAGES: AtomicBool = AtomicBool::new(true);
+
+/// Controls whether animated GIF and WebP images decode all frames or freeze on the first frame.
+pub fn set_animate_images(animate: bool) {
+    ANIMATE_IMAGES.store(animate, Ordering::Relaxed);
+}
+
+pub fn animate_images() -> bool {
+    ANIMATE_IMAGES.load(Ordering::Relaxed)
+}
 
 /// Drops the images unused for longest once they take up more than `limit` bytes.
 pub struct RecentImages {
@@ -30,6 +45,24 @@ const MAX_ITEMS: usize = 512;
 impl RecentImages {
     pub fn new(limit: usize) -> Self {
         Self { limit, items: HashMap::new(), dirty: Rc::new(Cell::new(false)) }
+    }
+
+    /// Drops a cached decoded image so the next render reloads it from disk.
+    pub fn forget(&mut self, path: Arc<Path>, window: &mut Window, cx: &mut App) {
+        if let Some((item, _)) = self.items.remove(&Resource::Path(path))
+            && let Some(Ok(image)) = item.get()
+        {
+            cx.drop_image(image, Some(window));
+        }
+    }
+
+    /// Drops every cached decoded image so the next render decodes them with fresh settings.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
+        for (_, (item, _)) in self.items.drain() {
+            if let Some(Ok(image)) = item.get() {
+                cx.drop_image(image, Some(window));
+            }
+        }
     }
 
     fn make_room(&mut self, window: &mut Window, cx: &mut App) {
@@ -103,10 +136,11 @@ struct Item {
 impl Item {
     fn new(resource: &Resource, limit: usize, dirty: Rc<Cell<bool>>, cx: &mut App) -> Self {
         let resource = resource.clone();
+        let animate = animate_images();
         let fallback = ImageAssetLoader::load(resource.clone(), cx);
         let work = cx.background_executor().spawn(async move {
             if let Resource::Path(path) = resource
-                && let Some(frames) = animation::load(&path, limit)?
+                && let Some(frames) = animation::load(&path, limit, animate)?
             {
                 return Ok(Arc::new(RenderImage::new(frames)));
             }

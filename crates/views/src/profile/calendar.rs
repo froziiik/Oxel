@@ -3,13 +3,13 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use github::profile::Calendar;
+use github::profile::{Calendar, Person};
 use gpui_kit::{prelude::*, *};
 use settings::Graph;
-use ui::{ActiveLook, Tooltip, color, time};
+use ui::{ActiveLook, Button, ButtonVariants, DropdownMenu, PopupMenuItem, Selectable, Tooltip, color, time};
 
 use super::graph::{self, GraphStyle, Squares, square};
-use crate::{bits::hstack, hub};
+use crate::{bits::hstack, hub, picture};
 
 /// Room for "Mon", "Wed" and "Fri".
 const DAYS_WIDTH: f32 = 32.;
@@ -19,10 +19,20 @@ const PAD: f32 = 16.;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaySelected(pub Option<String>);
 
+/// Emitted when the user chooses an organization, or the chosen one again to see everything.
+pub struct OrganizationSelected(pub Option<Person>);
+
+/// Emitted when the user shows or hides the activity overview.
+pub struct OverviewShown(pub bool);
+
 #[derive(Default)]
 pub struct CalendarView {
     days: Option<Calendar>,
-    pub(super) overview: Option<super::Overview>,
+    pub(super) overview: Option<super::overview::Overview>,
+    /// Those contributed to, most first.
+    pub(super) orgs: Vec<Person>,
+    /// The `id` of the one chosen.
+    pub(super) organization: Option<String>,
     pub(super) account: u64,
     pub(super) hide_overview: bool,
     /// `None` is the last twelve months.
@@ -41,6 +51,8 @@ pub struct CalendarView {
 }
 
 impl EventEmitter<DaySelected> for CalendarView {}
+impl EventEmitter<OrganizationSelected> for CalendarView {}
+impl EventEmitter<OverviewShown> for CalendarView {}
 
 /// `12,345`
 pub fn grouped(n: u64) -> String {
@@ -99,6 +111,53 @@ impl CalendarView {
         let step = (room / weeks.max(1) as f32).floor().clamp(style.smallest + style.gap, style.largest + style.gap);
         let shown = if style.scrolls { weeks } else { ((room / step) as usize).min(weeks) };
         (step - style.gap, weeks - shown)
+    }
+
+    /// Buttons for the first three organizations, and a menu with the others.
+    fn organizations(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.orgs.is_empty() {
+            return None;
+        }
+        let chosen = |org: &Person| self.organization.as_ref() == Some(&org.id);
+        let buttons: Vec<_> = self
+            .orgs
+            .iter()
+            .take(3)
+            .enumerate()
+            .map(|(i, org)| {
+                let (active, org) = (chosen(org), org.clone());
+                Button::new(("org-filter", i))
+                    .accessibility_label(format!("@{}", org.login))
+                    .selected(active)
+                    .child(picture(self.account, &org.avatar_url, 20., 4., cx))
+                    .child(format!("@{}", org.login))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(OrganizationSelected((!active).then(|| org.clone())));
+                    }))
+            })
+            .collect();
+        let others: Vec<_> = self.orgs.iter().skip(3).map(|org| (org.clone(), chosen(org))).collect();
+        let row = hstack(8.).flex_wrap().children(buttons);
+        if others.is_empty() {
+            return Some(row);
+        }
+        let active = others.iter().find(|(_, active)| *active).map(|(org, _)| format!("@{}", org.login));
+        let view = cx.weak_entity();
+        let more = Button::new("more-organizations")
+            .selected(active.is_some())
+            .label(active.unwrap_or_else(|| "More".into()))
+            .dropdown_menu(move |menu, _, _| {
+                others.iter().fold(menu, |menu, (org, active)| {
+                    let (view, org, active) = (view.clone(), org.clone(), *active);
+                    let name = format!("@{}", org.login);
+                    menu.item(PopupMenuItem::new(name).checked(active).on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |_, cx| {
+                            cx.emit(OrganizationSelected((!active).then(|| org.clone())));
+                        });
+                    }))
+                })
+            });
+        Some(row.child(more))
     }
 
     fn room(&self) -> f32 {
@@ -268,45 +327,66 @@ impl Render for CalendarView {
             .into_any_element(),
             false => weeks.into_any_element(),
         };
-        div().flex().flex_col().gap(px(8.)).child(div().text_size(px(16.)).child(heading)).child(
+        let (hidden, view) = (self.hide_overview, cx.weak_entity());
+        let settings = Button::new("contribution-settings")
+            .small()
+            .ghost()
+            .label("Contribution settings")
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                let view = view.clone();
+                menu.item(PopupMenuItem::new("Activity overview").checked(!hidden).on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |_, cx| cx.emit(OverviewShown(hidden)));
+                }))
+            });
+        let head = hstack(8.)
+            .justify_between()
+            .child(div().min_w_0().truncate().text_size(px(16.)).child(heading))
+            .child(div().flex_none().child(settings));
+        let days = div()
+            .p(px(PAD))
+            .child(
+                div()
+                    .flex()
+                    .child(
+                        div().relative().mt(px(20.)).w(px(DAYS_WIDTH)).h(px(7. * step)).flex_none().children(weekdays),
+                    )
+                    .child(div().relative().child(weeks).child(div().absolute().top(px(20.)).left_0().children(tip))),
+            )
+            .child(
+                hstack(4.)
+                    .pt(px(8.))
+                    .when(!style.legend_left, |d| d.justify_end())
+                    .text_size(px(12.))
+                    .text_color(color(p.fg_muted))
+                    .when(self.days.is_none(), |d| {
+                        d.children(graph::loading(&p)).when(!style.legend_left, |d| d.child(div().flex_1()))
+                    })
+                    .child(div().pr(px(2.)).child("Less"))
+                    .children(legend)
+                    .child(div().pl(px(2.)).child("More")),
+            );
+        // As strong as the squares: the most is lightest in the dark.
+        let tint = shades[if p.dark { 4 } else { 3 }];
+        let overview = self.overview.as_ref().filter(|_| !self.hide_overview).map(|overview| {
+            div()
+                .p(px(PAD))
+                .border_t_1()
+                .border_color(color(p.border_default))
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .children(self.organizations(cx))
+                .child(overview.draw(self.account, self.width - 2. * PAD - 2., tint, cx))
+        });
+        div().flex().flex_col().gap(px(8.)).child(head).child(
             div()
                 .w_full()
-                .p(px(PAD))
                 .rounded(px(6.))
                 .border_1()
                 .border_color(color(p.border_default))
-                .child(
-                    div()
-                        .flex()
-                        .child(
-                            div()
-                                .relative()
-                                .mt(px(20.))
-                                .w(px(DAYS_WIDTH))
-                                .h(px(7. * step))
-                                .flex_none()
-                                .children(weekdays),
-                        )
-                        .child(
-                            div().relative().child(weeks).child(div().absolute().top(px(20.)).left_0().children(tip)),
-                        ),
-                )
-                .child(
-                    hstack(4.)
-                        .pt(px(8.))
-                        .when(!style.legend_left, |d| d.justify_end())
-                        .text_size(px(12.))
-                        .text_color(color(p.fg_muted))
-                        .when(self.days.is_none(), |d| {
-                            d.children(graph::loading(&p)).when(!style.legend_left, |d| d.child(div().flex_1()))
-                        })
-                        .child(div().pr(px(2.)).child("Less"))
-                        .children(legend)
-                        .child(div().pl(px(2.)).child("More")),
-                )
-                .when(!self.hide_overview, |d| {
-                    d.children(self.overview.as_ref().map(|o| o.draw(self.account, self.width, cx)))
-                }),
+                .child(days)
+                .children(overview),
         )
     }
 }

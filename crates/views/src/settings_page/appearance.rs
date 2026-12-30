@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use gpui_kit::{prelude::*, *};
-use settings::{Dates, Density, Font, Mode, Theme};
+use settings::{Dates, Density, Font, Mode, PageWidth, ProfileDefaultTab, ReadmeDisplay, Theme, TimeFormat};
 use ui::{Accent, ActiveLook, Button, Input, InputEvent, InputState, Octicon, Tooltip, color, fonts, octicon, theme};
 
 use super::{
@@ -26,7 +26,20 @@ const MODES: &[(&str, &str, Mode)] =
     &[("System", "system", Mode::System), ("Light", "light", Mode::Light), ("Dark", "dark", Mode::Dark)];
 const DENSITIES: &[(&str, &str, Density)] =
     &[("Comfortable", "comfortable", Density::Comfortable), ("Compact", "compact", Density::Compact)];
+const WIDTHS: &[(&str, &str, PageWidth)] =
+    &[("Default", "default", PageWidth::Default), ("Wide", "wide", PageWidth::Wide), ("Full", "full", PageWidth::Full)];
 const DATES: &[(&str, &str, Dates)] = &[("Relative", "relative", Dates::Relative), ("Full", "full", Dates::Full)];
+const TIME_FORMATS: &[(&str, &str, TimeFormat)] =
+    &[("24-hour", "24h", TimeFormat::TwentyFour), ("12-hour", "12h", TimeFormat::Twelve)];
+const README_DISPLAYS: &[(&str, &str, ReadmeDisplay)] = &[
+    ("Show", "show", ReadmeDisplay::Show),
+    ("Collapsed", "collapsed", ReadmeDisplay::Collapsed),
+    ("Hide", "hide", ReadmeDisplay::Hide),
+];
+const PROFILE_TABS: &[(&str, &str, ProfileDefaultTab)] = &[
+    ("Overview", "overview", ProfileDefaultTab::Overview),
+    ("Repositories", "repositories", ProfileDefaultTab::Repositories),
+];
 
 /// Light or dark and how close together things are, for the welcome.
 pub fn looks(cx: &App) -> [Div; 2] {
@@ -372,6 +385,14 @@ impl Appearance {
                 segmented(&["density"], s.density, DENSITIES, cx),
                 cx,
             ),
+            "view.width" => setting_row(
+                &["view", "width"],
+                "Page width",
+                "Maximum width of page content on wide displays.",
+                false,
+                segmented(&["view", "width"], s.view.width, WIDTHS, cx),
+                cx,
+            ),
             "dates" => setting_row(
                 &["dates"],
                 "Dates",
@@ -380,7 +401,55 @@ impl Appearance {
                 segmented(&["dates"], s.dates, DATES, cx),
                 cx,
             ),
+            "time_format" => setting_row(
+                &["time_format"],
+                "Clock format",
+                "Show times with a 24-hour or 12-hour clock.",
+                false,
+                segmented(&["time_format"], s.time_format, TIME_FORMATS, cx),
+                cx,
+            ),
+            "view.animate_images" => toggle_row(
+                "Play animated images",
+                "Animate GIF and WebP images. When off, only the first frame is shown.",
+                &["view", "animate_images"],
+                s.view.animate_images,
+                false,
+                cx,
+            ),
             "theme.graph" => self.graph_row(&s.theme, cx),
+            "profile.readme" => setting_row(
+                &["profile", "readme"],
+                "Profile README",
+                "Show, collapse or hide READMEs on user and organization profiles.",
+                false,
+                segmented(&["profile", "readme"], s.profile.readme, README_DISPLAYS, cx),
+                cx,
+            ),
+            "profile.show_graph" => toggle_row(
+                "Show contribution graph",
+                "Show the contribution graph and activity timeline on profiles.",
+                &["profile", "show_graph"],
+                s.profile.show_graph,
+                false,
+                cx,
+            ),
+            "profile.show_overview" => toggle_row(
+                "Show activity overview",
+                "Show the activity breakdown chart below the contribution graph.",
+                &["profile", "show_overview"],
+                s.profile.show_overview && s.profile.show_graph,
+                !s.profile.show_graph,
+                cx,
+            ),
+            "profile.default_tab" => setting_row(
+                &["profile", "default_tab"],
+                "Default profile tab",
+                "Which tab opens first when visiting a user or organization profile.",
+                false,
+                segmented(&["profile", "default_tab"], s.profile.default_tab, PROFILE_TABS, cx),
+                cx,
+            ),
             _ => return None,
         })
     }
@@ -469,11 +538,25 @@ impl Render for Appearance {
         let theme_keys = ["theme.mode", "theme.light", "theme.dark", "theme.accent", "theme.accent_links"];
         let theme = group("Theme", cx).children(theme_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let size_keys = ["font.ui", "font.size", "font.code", "font.code_size", "font.ligatures", "density", "dates"];
+        let size_keys = [
+            "font.ui",
+            "font.size",
+            "font.code",
+            "font.code_size",
+            "font.ligatures",
+            "density",
+            "view.width",
+            "dates",
+            "time_format",
+            "view.animate_images",
+        ];
         let sizes =
             group("Text and spacing", cx).children(size_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let profiles = group("Profiles", cx).children(self.render_setting("theme.graph", cx));
+        let profile_keys =
+            ["theme.graph", "profile.show_graph", "profile.show_overview", "profile.readme", "profile.default_tab"];
+        let profiles =
+            group("Profiles", cx).children(profile_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
         let groups = above.into_iter().chain([theme, sizes, profiles]);
         let page = page("appearance-settings", groups, cx)
