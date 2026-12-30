@@ -69,6 +69,7 @@ fn turn(
         .cursor_pointer()
         .hover(|s| s.bg(color(p.control_transparent_bg_hover)))
         .tooltip(move |window, cx| ui::Tooltip::new(says).build(window, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             to(window, cx);
@@ -221,8 +222,13 @@ pub(super) fn account_menu(cx: &App) -> impl IntoElement + use<> {
         Some(a) => avatar(a.id, &a.avatar_url, 32., cx),
         None => div().size(px(32.)).into_any_element(),
     };
+    let label = match &main {
+        Some(a) => format!("Account: {}", a.login),
+        None => "Account".into(),
+    };
     let button = Button::new("account")
-        .accessibility_label(format!("Account: {}", main.as_ref().map_or("", |a| &a.login)))
+        .accessibility_label(label.clone())
+        .tooltip(label)
         .ghost()
         .size(px(32.))
         .p_0()

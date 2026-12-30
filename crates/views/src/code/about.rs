@@ -37,7 +37,9 @@ impl CodePage {
             .children(self.newest_release(section(false), cx))
             .when(!self.packages.is_empty(), |d| {
                 let route = Route::RepoPackages { repo: self.repo.clone() };
-                let title = leads_to(div().id("repo-packages"), self.account, route).child(subheading("Packages"));
+                let title = leads_to(div().id("repo-packages").aria_label("Packages"), self.account, route)
+                    .hover(|s| s.text_color(color(p.fg_link)))
+                    .child(subheading("Packages"));
                 let login = self.repo.split('/').next().unwrap_or_default();
                 let links = self.packages.iter().take(5).map(|p| crate::packages::link(self.account, login, p, cx));
                 d.child(section(false).child(title).children(links))
@@ -180,9 +182,12 @@ impl CodePage {
         let title = hstack(8.).child(subheading("Releases")).children((total > 0).then(|| counter(total, p)));
         Some(
             section
-                .child(to_releases("releases", "Releases".into()).child(title))
+                .child(
+                    to_releases("releases", "Releases".into()).hover(|s| s.text_color(color(p.fg_link))).child(title),
+                )
                 .child(
                     to_releases("sidebar-release", format!("Latest release {name}"))
+                        .hover(|s| s.text_color(color(p.fg_link)))
                         .flex()
                         .gap(px(8.))
                         .child(div().pt(px(3.)).child(octicon(Octicon::Tag, p.fg_open)))
@@ -282,6 +287,10 @@ mod tests {
             CodePage::new(1, "acme/rocket".into(), String::new(), String::new(), None, window, cx)
         });
         let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        // Wait for repository metadata too so description/topics don't shift the About rows mid-click.
+        testing::until(&mut vcx, "about metadata loaded", |cx| {
+            handle.read_with(cx, |page, _| page.repo_info.is_some()).unwrap()
+        });
         vcx.run_until_parked();
 
         for (selector, expected) in [

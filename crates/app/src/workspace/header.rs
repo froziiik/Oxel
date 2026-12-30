@@ -201,6 +201,7 @@ impl Workspace {
         let view = cx.weak_entity();
         Button::new("create")
             .accessibility_label("Create new…")
+            .tooltip("Create new…")
             .ghost()
             .border_1()
             .border_color(color(p.border_default))
