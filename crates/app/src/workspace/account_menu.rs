@@ -243,7 +243,7 @@ pub(super) fn account_menu(cx: &App) -> impl IntoElement + use<> {
     });
     button.dropdown_menu(move |popup, window, cx| {
         // All of it stays in reach in a small window.
-        let room = window.viewport_size().height - px(72.);
+        let room = (window.viewport_size().height - px(72.)).max(px(120.));
         let popup = popup.min_w(px(WIDTH)).max_w(px(320.)).scrollable(true).max_h(room).check_side(Side::Right);
         match &menu {
             Some(menu) => menu.first(popup, cx),

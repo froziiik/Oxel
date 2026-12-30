@@ -249,24 +249,30 @@ fn escape_xml_attr(s: &str, quote: u8) -> String {
 /// completed `stroke-dashoffset`.
 fn collect_smil_edits(text: &str, node: roxmltree::Node<'_, '_>, edits: &mut Vec<(Range<usize>, String)>) {
     let mut inserts = String::new();
+    let mut edited = Vec::new();
     let tag = node.tag_name().name();
 
     for child in node.children().filter(|c| c.is_element() && matches!(c.tag_name().name(), "animate" | "set")) {
         let Some(attr_name) = child.attribute("attributeName").map(str::trim) else {
             continue;
         };
+        if edited.contains(&attr_name) {
+            continue;
+        }
         if attr_name == "d" && tag == "path" {
             let existing = node.attribute_node("d");
             if existing.is_none_or(|a| a.value().trim().is_empty())
                 && let Some(best) = best_smil_path(child)
             {
                 apply_attr_edit(text, node, existing, "d", best, edits, &mut inserts);
+                edited.push("d");
             }
         } else if matches!(attr_name, "opacity" | "fill-opacity" | "stroke-opacity") {
             let existing = node.attribute_node(attr_name);
             let hidden = existing.is_some_and(|a| is_zero_number(a.value()));
             if hidden && let Some(visible) = visible_smil_opacity(child) {
                 apply_attr_edit(text, node, existing, attr_name, visible, edits, &mut inserts);
+                edited.push(attr_name);
             }
         } else if attr_name == "stroke-dashoffset" {
             let freeze = child.attribute("fill").is_some_and(|f| f.trim().eq_ignore_ascii_case("freeze"));
@@ -276,6 +282,7 @@ fn collect_smil_edits(text: &str, node: roxmltree::Node<'_, '_>, edits: &mut Vec
             {
                 let existing = node.attribute_node("stroke-dashoffset");
                 apply_attr_edit(text, node, existing, "stroke-dashoffset", val, edits, &mut inserts);
+                edited.push("stroke-dashoffset");
             }
         }
     }
@@ -1342,6 +1349,22 @@ mod tests {
         assert!(out.contains(r#"<path id="p0" d="m0,25 h400">"#), "{out}");
         assert!(out.contains(r##"<path d="M0 0L100 20Z" fill="#09f">"##), "{out}");
         assert!(out.contains(r#"<text opacity="1">"#), "{out}");
+    }
+
+    #[test]
+    fn chained_smil_animations_do_not_emit_duplicate_attributes() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50">
+            <path id="p1">
+                <animate attributeName="d" begin="0s" values="M0 0L50 10;M0 0L100 20"/>
+                <animate attributeName="d" begin="2s" values="M0 0L100 20;M0 0L200 40"/>
+                <animate attributeName="stroke-dashoffset" begin="0s" from="100" to="0" fill="freeze"/>
+                <animate attributeName="stroke-dashoffset" begin="2s" from="50" to="0" fill="freeze"/>
+            </path>
+        </svg>"##;
+        let out = prepare_str(svg);
+        assert_eq!(out.matches(r#" d=""#).count(), 1, "{out}");
+        assert_eq!(out.matches(r#" stroke-dashoffset=""#).count(), 1, "{out}");
+        assert!(roxmltree::Document::parse(&out).is_ok(), "{out}");
     }
 
     #[test]
