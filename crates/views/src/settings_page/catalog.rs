@@ -339,6 +339,16 @@ pub const CATALOG: &[SettingMeta] = &[
         default_text: "GitHub",
         is_changed: |s| s.theme.graph != Settings::default().theme.graph,
     },
+    SettingMeta {
+        section: AppSettings::Appearance,
+        heading: "Profiles",
+        title: "Profile README",
+        help: "Show, collapse or hide READMEs on user and organization profiles.",
+        key: &["profile", "readme"],
+        file_key: "profile.readme",
+        default_text: "Show",
+        is_changed: |s| s.profile.readme != Settings::default().profile.readme,
+    },
     // Shortcuts
     SettingMeta {
         section: AppSettings::Shortcuts,

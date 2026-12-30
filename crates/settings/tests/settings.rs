@@ -1069,3 +1069,18 @@ fn link_addresses_show_unless_turned_off() {
     assert_eq!(problems.len(), 1);
     assert!(s.view.link_addresses);
 }
+
+#[test]
+fn profile_readme_parses_show_collapsed_and_hide() {
+    use settings::ReadmeDisplay;
+    assert_eq!(Settings::parse("").0.profile.readme, ReadmeDisplay::Show);
+    let (s, problems) = Settings::parse("[profile]\nreadme = 'collapsed'");
+    assert!(problems.is_empty());
+    assert_eq!(s.profile.readme, ReadmeDisplay::Collapsed);
+    let (s, problems) = Settings::parse("[profile]\nreadme = 'hide'");
+    assert!(problems.is_empty());
+    assert_eq!(s.profile.readme, ReadmeDisplay::Hide);
+    let (s, problems) = Settings::parse("[profile]\nreadme = 'maybe'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.profile.readme, ReadmeDisplay::Show);
+}

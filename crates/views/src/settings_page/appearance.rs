@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use gpui_kit::{prelude::*, *};
-use settings::{Dates, Density, Font, Mode, Theme};
+use settings::{Dates, Density, Font, Mode, ReadmeDisplay, Theme};
 use ui::{Accent, ActiveLook, Button, Input, InputEvent, InputState, Octicon, Tooltip, color, fonts, octicon, theme};
 
 use super::{
@@ -27,6 +27,11 @@ const MODES: &[(&str, &str, Mode)] =
 const DENSITIES: &[(&str, &str, Density)] =
     &[("Comfortable", "comfortable", Density::Comfortable), ("Compact", "compact", Density::Compact)];
 const DATES: &[(&str, &str, Dates)] = &[("Relative", "relative", Dates::Relative), ("Full", "full", Dates::Full)];
+const README_DISPLAYS: &[(&str, &str, ReadmeDisplay)] = &[
+    ("Show", "show", ReadmeDisplay::Show),
+    ("Collapsed", "collapsed", ReadmeDisplay::Collapsed),
+    ("Hide", "hide", ReadmeDisplay::Hide),
+];
 
 /// Light or dark and how close together things are, for the welcome.
 pub fn looks(cx: &App) -> [Div; 2] {
@@ -381,6 +386,14 @@ impl Appearance {
                 cx,
             ),
             "theme.graph" => self.graph_row(&s.theme, cx),
+            "profile.readme" => setting_row(
+                &["profile", "readme"],
+                "Profile README",
+                "Show, collapse or hide READMEs on user and organization profiles.",
+                false,
+                segmented(&["profile", "readme"], s.profile.readme, README_DISPLAYS, cx),
+                cx,
+            ),
             _ => return None,
         })
     }
@@ -473,7 +486,9 @@ impl Render for Appearance {
         let sizes =
             group("Text and spacing", cx).children(size_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let profiles = group("Profiles", cx).children(self.render_setting("theme.graph", cx));
+        let profile_keys = ["theme.graph", "profile.readme"];
+        let profiles =
+            group("Profiles", cx).children(profile_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
         let groups = above.into_iter().chain([theme, sizes, profiles]);
         let page = page("appearance-settings", groups, cx)

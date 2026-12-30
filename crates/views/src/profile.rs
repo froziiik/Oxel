@@ -101,6 +101,7 @@ pub struct ProfilePage {
     keys: HashSet<String>,
     profile: Option<Profile>,
     readme: Vec<Block>,
+    readme_expanded: bool,
     folds: HashSet<Fold>,
     /// `None` is the last twelve months.
     year: Option<i32>,
@@ -185,6 +186,22 @@ impl ProfilePage {
             _ => {}
         })
         .detach();
+        cx.subscribe(&hub, |this, _, _: &crate::SettingsChanged, cx| {
+            let mode = crate::hub(cx).read(cx).settings.profile.readme;
+            if mode != settings::ReadmeDisplay::Collapsed {
+                this.readme_expanded = false;
+            }
+            if this.tab == ProfileTab::Overview {
+                if mode == settings::ReadmeDisplay::Hide {
+                    this.readme.clear();
+                } else if this.readme.is_empty() {
+                    this.ask_readme(FRESH, cx);
+                    this.reload_readme(cx);
+                }
+            }
+            this.arrange(cx);
+        })
+        .detach();
         let hidden = hub.read(cx).store.setting::<bool>("profile.hide_overview").ok().flatten().unwrap_or(false);
         let calendar = cx.new(|_| CalendarView::default());
         calendar.update(cx, |view, _| {
@@ -220,6 +237,7 @@ impl ProfilePage {
             keys: HashSet::new(),
             profile: None,
             readme: vec![],
+            readme_expanded: false,
             folds: HashSet::new(),
             year: None,
             organization: None,
@@ -292,23 +310,34 @@ impl ProfilePage {
         self.set_year(self.year, cx);
     }
 
+    fn ask_readme(&mut self, max_age: u64, cx: &App) {
+        if hub(cx).read(cx).settings.profile.readme == settings::ReadmeDisplay::Hide {
+            return;
+        }
+        let login = self.login.clone();
+        let org = self.profile.as_ref().map(Profile::is_org);
+        if org != Some(true) {
+            self.want(code::readme(&format!("{login}/{login}"), ""), max_age, cx);
+        }
+        if org == Some(true) {
+            self.want(wants::org_readme(&login), max_age, cx);
+        }
+    }
+
     fn ask(&mut self, max_age: u64, cx: &App) {
         let login = self.login.clone();
         self.want(wants::profile(&login), max_age, cx);
         if self.tab == ProfileTab::Overview {
             // Until it's known which of the two this is, person wants are asked; org switches once loaded.
             let org = self.profile.as_ref().map(Profile::is_org);
+            self.ask_readme(max_age, cx);
             if org != Some(true) {
-                self.want(code::readme(&format!("{login}/{login}"), ""), max_age, cx);
                 self.want(wants::calendar(&login, self.year, self.org_id()), max_age, cx);
                 if self.organization.is_some() {
                     // Which organizations there are to choose from.
                     self.want(wants::calendar(&login, self.year, None), max_age, cx);
                 }
                 self.ask_activity(max_age == 0, cx);
-            }
-            if org == Some(true) {
-                self.want(wants::org_readme(&login), max_age, cx);
             }
         }
         if self.tab == ProfileTab::Stars {
@@ -426,9 +455,12 @@ impl ProfilePage {
         if self.tab == ProfileTab::Overview
             && let Some(profile) = &self.profile
         {
-            if !self.readme.is_empty() {
+            let readme_mode = hub(cx).read(cx).settings.profile.readme;
+            if !self.readme.is_empty() && readme_mode != settings::ReadmeDisplay::Hide {
                 rows.push(Row::ReadmeHead);
-                rows.extend((0..self.readme.len()).map(Row::ReadmeBlock));
+                if readme_mode == settings::ReadmeDisplay::Show || self.readme_expanded {
+                    rows.extend((0..self.readme.len()).map(Row::ReadmeBlock));
+                }
             }
             if profile.item_showcase.items.iter().any(|r| !r.name_with_owner.is_empty()) {
                 rows.push(Row::Pinned);
@@ -1339,6 +1371,47 @@ mod tests {
         assert!(
             after < before,
             "clicking scrollbar at window right edge should scroll list: before={before:?} after={after:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn profile_readme_respects_show_collapsed_and_hide(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let github = testing::demo(dir.path(), cx);
+        let (view, vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(vcx, "profile readme loaded", |vcx| {
+            view.read_with(vcx, |page, _| page.rows.contains(&Row::ReadmeHead) && !page.readme.is_empty())
+        });
+        assert!(view.read_with(vcx, |page, _| page.rows.iter().any(|r| matches!(r, Row::ReadmeBlock(_)))));
+
+        // Collapsed keeps only the header row until expanded.
+        vcx.update(|_, cx| {
+            crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "readme"], "collapsed", cx))
+        });
+        vcx.run_until_parked();
+        assert!(view.read_with(vcx, |page, _| page.rows.contains(&Row::ReadmeHead)));
+        assert!(!view.read_with(vcx, |page, _| page.rows.iter().any(|r| matches!(r, Row::ReadmeBlock(_)))));
+
+        view.update(vcx, |page, cx| page.toggle_readme(cx));
+        vcx.run_until_parked();
+        assert!(view.read_with(vcx, |page, _| page.rows.iter().any(|r| matches!(r, Row::ReadmeBlock(_)))));
+
+        // Hide removes the README completely and skips fetching it on a fresh profile page.
+        vcx.update(|_, cx| crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "readme"], "hide", cx)));
+        vcx.run_until_parked();
+        assert!(!view.read_with(vcx, |page, _| page.rows.contains(&Row::ReadmeHead)));
+
+        github.clear_requests();
+        let (hidden_view, hidden_vcx) =
+            cx.add_window_view(|window, cx| ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        testing::until(hidden_vcx, "hidden profile loaded", |vcx| {
+            hidden_view.read_with(vcx, |page, _| page.profile.is_some())
+        });
+        assert!(!hidden_view.read_with(hidden_vcx, |page, _| page.rows.contains(&Row::ReadmeHead)));
+        assert!(
+            !github.requests().iter().any(|r| r.path.contains("/readme")),
+            "expected no profile README request when profile.readme = hide"
         );
     }
 }

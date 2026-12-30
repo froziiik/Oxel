@@ -26,6 +26,8 @@ pub const TEMPLATE: &str = "\
 # accent = \"default\" # the theme's own, or \"blue\", \"purple\", \"pink\", \"red\", \"orange\", \"yellow\", \"teal\", \"gray\" or a color such as \"#8957e5\"
 # accent_links = false # true gives links, unread dots, selection and the focus ring the accent too
 # graph = \"github\" # the contribution graph on profiles as \"github\" or \"gitlab\" draws it
+# [profile]
+# readme = \"show\" # \"show\", \"collapsed\" or \"hide\"
 # [merge]
 # method = \"last\" # last, merge, squash or rebase
 # [tabs]
@@ -169,12 +171,14 @@ cfg_enum! {
     PullMode { Merge, Rebase, Ff }
     DiffView { Unified, Split, Width }
     Dates { Relative, Full }
+    ReadmeDisplay { Show, Collapsed, Hide }
     // Which changes made offline wait for the user once GitHub is back.
     Hold { Comments, Nothing, Everything }
 }
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
-    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default, Eq)] Profile { readme: ReadmeDisplay }
     #[derive(Eq)] View { loading: Loading, load_on_point: bool, link_addresses: bool, header: Header, lists: Lists }
     #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8 }
     #[derive(Eq)] Theme { mode: Mode, light: String, dark: String, accent: String, accent_links: bool, graph: Graph }
@@ -366,6 +370,8 @@ impl Settings {
         const DIFF_VIEWS: &[(&str, DiffView)] =
             &[("unified", DiffView::Unified), ("split", DiffView::Split), ("width", DiffView::Width)];
         const DATE_STYLES: &[(&str, Dates)] = &[("relative", Dates::Relative), ("full", Dates::Full)];
+        const README_DISPLAYS: &[(&str, ReadmeDisplay)] =
+            &[("show", ReadmeDisplay::Show), ("collapsed", ReadmeDisplay::Collapsed), ("hide", ReadmeDisplay::Hide)];
         let doc = match ImDocument::parse(text) {
             Ok(d) => d,
             Err(e) => {
@@ -386,6 +392,8 @@ impl Settings {
                     "accent" => c.set(&mut s.theme.accent, v, sp, v.as_str().map(Into::into), "theme.accent must be a string."),
                     "accent_links" => c.bool(&mut s.theme.accent_links, "theme.accent_links", v, sp),
                     "graph" => c.en(&mut s.theme.graph, "theme.graph", v, sp, "\"github\" or \"gitlab\"", GRAPHS)),
+                "profile" => walk!(c, "profile", item, sp, |c, k, v, sp|
+                    "readme" => c.en(&mut s.profile.readme, "profile.readme", v, sp, "\"show\", \"collapsed\" or \"hide\"", README_DISPLAYS)),
                 "merge" => walk!(c,"merge",item,sp,|c,k,v,sp|
                     "method" => c.en(&mut s.merge.method,"merge.method",v,sp,"last, merge, squash or rebase",&[("last",MergeMethod::Last),("merge",MergeMethod::Merge),("rebase",MergeMethod::Rebase),("squash",MergeMethod::Squash)])),
                 "diff" => walk!(c, "diff", item, sp, |c, k, v, sp|
