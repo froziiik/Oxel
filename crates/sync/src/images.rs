@@ -50,6 +50,9 @@ impl Engine {
         if url.starts_with(SCHEME) {
             return self.inner.attached_file(url).and_then(|file| Picture::not_sent(&file));
         }
+        if !self.inner.may_load(url) {
+            return None;
+        }
         let id = (account, url.to_string());
         {
             let mut state = self.inner.state();
