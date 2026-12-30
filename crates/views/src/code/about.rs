@@ -46,7 +46,7 @@ impl CodePage {
                 super::deployments::section(self.account, &self.repo, self.deployed.as_ref(), cx)
                     .map(|there| section(false).child(there)),
             )
-            .children(contributors::section(self.account, &self.contributors, section(false), cx))
+            .children(contributors::section(self.account, &self.repo, &self.contributors, section(false), cx))
             .children(self.written_in(section(false), cx))
     }
 

@@ -10,6 +10,7 @@ use crate::{
     Route, avatar,
     bits::{counter, grouped, hstack, leads_to, strong, subheading, vstack},
     cards::{self, Subject},
+    route::InsightsTab,
 };
 
 /// How many avatars show in the About column before stopping.
@@ -58,12 +59,23 @@ pub(super) fn from_stats(list: &[ContributorStats]) -> Vec<Contributor> {
 }
 
 /// The "Contributors" section of the About column. Hidden when fewer than two people contributed.
-pub(super) fn section(account: u64, list: &[Contributor], section: Div, cx: &App) -> Option<Div> {
+pub(super) fn section(account: u64, repo: &str, list: &[Contributor], section: Div, cx: &App) -> Option<Div> {
     if list.len() < 2 {
         return None;
     }
     let p = cx.palette();
-    let heading = hstack(8.).child(subheading("Contributors")).child(counter(count_label(list.len()), p));
+    let route = Route::insights(repo, InsightsTab::Contributors);
+    let heading = leads_to(
+        hstack(8.)
+            .id("about-contributors")
+            .debug_selector(|| "about-contributors".into())
+            .aria_label("Contributors")
+            .child(subheading("Contributors"))
+            .child(counter(count_label(list.len()), p)),
+        account,
+        route.clone(),
+    )
+    .hover(|s| s.text_color(color(p.fg_link)));
     let body = if list.len() <= LIST_LIMIT {
         vstack(8.)
             .children(list.iter().enumerate().map(|(i, person)| {
@@ -115,7 +127,22 @@ pub(super) fn section(account: u64, list: &[Contributor], section: Div, cx: &App
             }))
             .into_any_element()
     };
-    Some(section.child(heading).child(body))
+    let more = (list.len() > ABOUT_LIMIT).then(|| {
+        let extra = list.len() - ABOUT_LIMIT;
+        let text = if list.len() >= 100 {
+            format!("+ {extra}+ contributors")
+        } else if extra == 1 {
+            "+ 1 contributor".into()
+        } else {
+            format!("+ {extra} contributors")
+        };
+        leads_to(div().id("more-contributors").aria_label(text.clone()), account, route)
+            .text_size(px(12.))
+            .text_color(color(p.fg_link))
+            .hover(|s| s.underline())
+            .child(text)
+    });
+    Some(section.child(heading).child(body).children(more))
 }
 
 /// Someone who touched a file, counted across its commits.
@@ -291,5 +318,39 @@ mod tests {
             people.iter().map(|p| (p.login.as_str(), p.contributions)).collect::<Vec<_>>(),
             [("ada", 42), ("mona", 17), ("coauthor", 1)]
         );
+    }
+
+    struct ContributorsBox(Vec<Contributor>);
+
+    impl Render for ContributorsBox {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().children(section(1, "acme/rocket", &self.0, vstack(12.), cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn contributors_heading_redirects_to_insights_contributors(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        crate::code::testing::install(dir.path(), cx);
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Route>::new()));
+        cx.update(|cx| {
+            let shared = crate::hub(cx).clone();
+            let opened = opened.clone();
+            cx.subscribe(&shared, move |_, open: &crate::Open, _| {
+                opened.borrow_mut().push(open.place.route.clone());
+            })
+            .detach();
+        });
+        let people = vec![
+            Contributor { login: "ada".into(), contributions: 12, ..Default::default() },
+            Contributor { login: "mona".into(), contributions: 5, ..Default::default() },
+        ];
+        let (_, vcx) = cx.add_window_view(move |_, _| ContributorsBox(people));
+        vcx.run_until_parked();
+
+        let bounds = vcx.debug_bounds("about-contributors").unwrap();
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(opened.borrow().as_slice(), &[Route::insights("acme/rocket", InsightsTab::Contributors)]);
     }
 }
