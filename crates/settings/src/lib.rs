@@ -32,6 +32,8 @@ pub const TEMPLATE: &str = "\
 # show_graph = true
 # show_overview = true # activity breakdown chart below the contribution graph
 # default_tab = \"overview\" # \"overview\" or \"repositories\"
+# [code]
+# wrap_lines = false # wrap long lines in file views by default
 # [merge]
 # method = \"last\" # last, merge, squash or rebase
 # [tabs]
@@ -203,7 +205,8 @@ pub enum TimeFormat {
 }
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
-    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, code: Code, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default, Eq)] Code { wrap_lines: bool }
     #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
     #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
     #[derive(Eq)] View { loading: Loading, load_on_point: bool, preload_lists: bool, link_addresses: bool, header: Header, lists: Lists, width: PageWidth, animate_images: bool }
@@ -429,6 +432,8 @@ impl Settings {
                     "show_graph" => c.bool(&mut s.profile.show_graph, "profile.show_graph", v, sp),
                     "show_overview" => c.bool(&mut s.profile.show_overview, "profile.show_overview", v, sp),
                     "default_tab" => c.en(&mut s.profile.default_tab, "profile.default_tab", v, sp, "\"overview\" or \"repositories\"", PROFILE_TABS)),
+                "code" => walk!(c, "code", item, sp, |c, k, v, sp|
+                    "wrap_lines" => c.bool(&mut s.code.wrap_lines, "code.wrap_lines", v, sp)),
                 "merge" => walk!(c,"merge",item,sp,|c,k,v,sp|
                     "method" => c.en(&mut s.merge.method,"merge.method",v,sp,"last, merge, squash or rebase",&[("last",MergeMethod::Last),("merge",MergeMethod::Merge),("rebase",MergeMethod::Rebase),("squash",MergeMethod::Squash)])),
                 "diff" => walk!(c, "diff", item, sp, |c, k, v, sp|

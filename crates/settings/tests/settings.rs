@@ -1202,3 +1202,14 @@ fn time_format_parses_24h_and_12h() {
     assert_eq!(problems.len(), 1);
     assert_eq!(s.time_format, TimeFormat::TwentyFour);
 }
+
+#[test]
+fn code_wrap_lines_defaults_off_and_validates() {
+    assert!(!Settings::parse("").0.code.wrap_lines);
+    let (s, problems) = Settings::parse("[code]\nwrap_lines = true");
+    assert!(problems.is_empty());
+    assert!(s.code.wrap_lines);
+    let (s, problems) = Settings::parse("[code]\nwrap_lines = 'yes'");
+    assert_eq!(problems.len(), 1);
+    assert!(!s.code.wrap_lines);
+}

@@ -27,6 +27,7 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["profile", "show_graph"],
     &["profile", "show_overview"],
     &["profile", "default_tab"],
+    &["code", "wrap_lines"],
     &["merge", "method"],
     &["tabs", "restore"],
     &["tabs", "first"],
@@ -333,6 +334,7 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "profile.show_graph" => bool_word(s.profile.show_graph),
         "profile.show_overview" => bool_word(s.profile.show_overview),
         "profile.default_tab" => format!("{:?}", s.profile.default_tab),
+        "code.wrap_lines" => bool_word(s.code.wrap_lines),
         "merge.method" => format!("{:?}", s.merge.method),
         "tabs.restore" => format!("{:?}", s.tabs.restore),
         "tabs.first" => s.tabs.first.id().to_string(),
@@ -770,5 +772,15 @@ message_command = "evil-array"
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
         assert_eq!(plan.changes.len(), 1, "{:?}", plan.changes);
         assert_eq!(plan.changes[0].then, "12-hour");
+    }
+
+    #[test]
+    fn code_settings_export_and_import() {
+        let res = export_toml("[code]\nwrap_lines = true\n").unwrap();
+        assert!(res.toml.contains("wrap_lines = true"), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 1, "{:?}", plan.changes);
+        assert_eq!(plan.changes[0].name, "code.wrap_lines");
+        assert_eq!(plan.changes[0].then, "On");
     }
 }

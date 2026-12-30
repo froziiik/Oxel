@@ -270,6 +270,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::General,
+        heading: "Code",
+        title: "Wrap long lines in files",
+        help: "Wrap long lines by default when viewing repository files.",
+        key: &["code", "wrap_lines"],
+        file_key: "code.wrap_lines",
+        default_text: "Off",
+        is_changed: |s| s.code.wrap_lines != Settings::default().code.wrap_lines,
+    },
+    SettingMeta {
+        section: AppSettings::General,
         heading: "History",
         title: "Record page history",
         help: "Save future page visits on this device.",

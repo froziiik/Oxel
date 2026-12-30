@@ -293,6 +293,7 @@ impl FileView {
                 this.tab_width = tab_width;
                 this.reexpand_tabs(cx);
             }
+            this.sync_wrap(cx);
             this.sheet.keep_scroll(cx);
             cx.notify();
         })

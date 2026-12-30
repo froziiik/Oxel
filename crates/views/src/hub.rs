@@ -240,6 +240,7 @@ impl Hub {
             ("split_diff", &["diff", "view"][..], settings::Value::from("split")),
             ("diff_without_whitespace", &["diff", "hide_whitespace"][..], settings::Value::from(true)),
             ("profile.hide_overview", &["profile", "show_overview"][..], settings::Value::from(false)),
+            ("wrap_lines", &["code", "wrap_lines"][..], settings::Value::from(true)),
         ] {
             if was_on(key) && self.settings_file.edit(path, value).is_ok() {
                 let _ = self.store.set_setting(key, &false);

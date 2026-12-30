@@ -312,6 +312,17 @@ impl General {
         )
     }
 
+    fn code_wrap_lines_row(&self, on: bool, cx: &App) -> Div {
+        toggle_row(
+            "Wrap long lines in files",
+            "Wrap long lines by default when viewing repository files.",
+            &["code", "wrap_lines"],
+            on,
+            false,
+            cx,
+        )
+    }
+
     fn offline_row(&self, ask: settings::Hold, cx: &App) -> Div {
         use settings::Hold;
         setting_row(
@@ -373,6 +384,7 @@ impl General {
             key if key.starts_with("cards.") => return self.card_row(key, &s.cards, cx),
             "view.header" => self.header_scroll_row(s.view.header, cx),
             "view.lists" => self.lists_scroll_row(s.view.lists, cx),
+            "code.wrap_lines" => self.code_wrap_lines_row(s.code.wrap_lines, cx),
             "offline.ask" => self.offline_row(s.offline.ask, cx),
             "updates.check" => self.updates_row(s.updates.check, cx),
             _ => return None,
@@ -526,6 +538,7 @@ impl Render for General {
         let scrolling = group("Scrolling", cx)
             .child(self.header_scroll_row(s.view.header, cx))
             .child(self.lists_scroll_row(s.view.lists, cx));
+        let code = group("Code", cx).child(self.code_wrap_lines_row(s.code.wrap_lines, cx));
         let groups = [
             group("Tabs", cx)
                 .children(tabs)
@@ -538,6 +551,7 @@ impl Render for General {
             links,
             cards,
             scrolling,
+            code,
             group("History", cx).child(self.history_row(s.history.record, cx)),
             offline,
             self.updates(s.updates.check, cx),
