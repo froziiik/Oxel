@@ -27,9 +27,12 @@ impl Item {
         let Self { icon, label, count, active, route } = self;
         // The underline sits on the border of the bar, as wide as what it is under.
         let link_route = route.clone();
+        let group = SharedString::from(format!("nav-{label}"));
+        let pill_id = SharedString::from(format!("nav-pill-{label}"));
         link_menu(
             div()
                 .id(label)
+                .group(group.clone())
                 .role(Role::Tab)
                 .aria_label(label)
                 .aria_selected(active)
@@ -37,14 +40,15 @@ impl Item {
                 .h_full()
                 .flex()
                 .items_center()
+                .cursor_pointer()
                 .child(
                     hstack(8.)
+                        .id(pill_id)
                         .h(px(32.))
                         .px(px(8.))
                         .rounded(px(6.))
-                        .cursor_pointer()
                         .text_size(px(14.))
-                        .hover(|s| s.bg(color(p.control_transparent_bg_hover)))
+                        .group_hover(group, |s| s.bg(color(p.control_transparent_bg_hover)))
                         .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(octicon(icon, p.fg_muted))
                         .child(label)
@@ -148,4 +152,53 @@ pub fn page_nav(place: &Place, cx: &App) -> Option<AnyElement> {
     };
     let row = hstack(8.).id("page-nav").role(Role::TabList).h(px(44.)).flex_none().px(px(16.));
     Some(row.children(items.into_iter().map(|i| i.draw(place.account, cx))).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use crate::code::testing;
+
+    use super::*;
+
+    struct Bar {
+        place: Place,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div().size_full().flex().flex_col().children(page_nav(&self.place, cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn hovering_a_nav_tab_redraws_the_view_from_anywhere_in_the_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        let renders = Rc::new(Cell::new(0));
+        let place = Place { account: 1, route: Route::Repo("acme/rocket".into()) };
+        let (_, vcx) = cx.add_window_view({
+            let renders = renders.clone();
+            move |_, _| Bar { place: place.clone(), renders }
+        });
+        vcx.run_until_parked();
+
+        // Point into the top margin of the first tab ("Code") — outside the 32px inner pill
+        // but inside the 44px tab hit area. The keyed pill's group_hover must trigger a redraw.
+        let before = renders.get();
+        vcx.simulate_mouse_move(point(px(40.), px(2.)), None, Modifiers::none());
+        vcx.run_until_parked();
+        let after_enter = renders.get();
+        assert!(after_enter > before, "entering nav tab should trigger hover redraw");
+
+        // Moving away clears hover and triggers a redraw.
+        vcx.simulate_mouse_move(point(px(40.), px(100.)), None, Modifiers::none());
+        vcx.run_until_parked();
+        assert!(renders.get() > after_enter, "leaving nav tab should trigger hover redraw");
+    }
 }
