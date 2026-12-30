@@ -272,7 +272,18 @@ pub(crate) fn repo_row(
                         .filter(|l| !l.name.is_empty())
                         .map(|lang| language_dot(&lang.name, lang.hex().unwrap_or_else(|| language_color(&lang.name)))),
                 )
-                .child(hstack(4.).child(octicon(Octicon::Star, p.fg_muted)).child(format_count(stars)))
+                .child(
+                    leads_to(
+                        hstack(4.)
+                            .id(("find-repo-stars", index))
+                            .aria_label(format!("{stars} stars"))
+                            .child(octicon(Octicon::Star, p.fg_muted))
+                            .child(format_count(stars)),
+                        account,
+                        Route::Stargazers(name.clone()),
+                    )
+                    .hover(|s| s.text_color(color(p.fg_link))),
+                )
                 .children(updated.map(|ago| div().child(format!("Updated {ago}")))),
         )
         .into_any_element()

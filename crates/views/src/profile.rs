@@ -871,7 +871,7 @@ impl ProfilePage {
                         .text_color(color(p.fg_muted))
                         .child(one_line(repo.description.as_deref().unwrap_or_default())),
                 )
-                .child(lists::numbers(repo, cx))
+                .child(lists::numbers(self.account, repo, format!("pinned-{i}"), cx))
         });
         let heading = if showcase.has_pinned_items { "Pinned" } else { "Popular repositories" };
         vstack(8.)

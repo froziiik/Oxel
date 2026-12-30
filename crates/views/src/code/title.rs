@@ -236,7 +236,7 @@ pub fn repo_title(account: u64, repo: &str, star_focus: Option<&FocusHandle>, cx
 
     // The number is a link of its own, to the people it counts.
     let who = |id: &'static str, count: u64, what: &str, route: Route| {
-        let who = leads_to(counter(format_count(count), p).id(id), account, route);
+        let who = leads_to(counter(format_count(count), p).id(id).debug_selector(move || id.into()), account, route);
         let who = who.aria_label(format!("{count} {what}")).hover(|s| s.text_color(color(p.fg_link)));
         who.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     };
@@ -368,5 +368,41 @@ mod tests {
         let name = vcx.debug_bounds("repository-name").unwrap();
         assert_eq!(name.size.height, px(32.));
         assert!((name.center().y - row.center().y).abs() <= px(1.));
+    }
+
+    #[gpui_kit::test]
+    fn clicking_watch_fork_and_star_counters_opens_their_people_pages(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        cx.update(|cx| {
+            hub(cx).read(cx).engine.want(1, sync::profile::repo_head("acme/rocket"), Priority::Now, 0);
+        });
+        testing::until(cx, "repo head loaded", |cx| {
+            cx.read(|cx| hub(cx).read(cx).repo_head(1, "acme/rocket").is_some())
+        });
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Route>::new()));
+        cx.update(|cx| {
+            let shared = hub(cx).clone();
+            let opened = opened.clone();
+            cx.subscribe(&shared, move |_, open: &crate::Open, _| {
+                opened.borrow_mut().push(open.place.route.clone());
+            })
+            .detach();
+        });
+        let (_, vcx) = cx.add_window_view(|_, _| Head);
+        vcx.run_until_parked();
+
+        for (selector, expected) in [
+            ("watchers", Route::Watchers("acme/rocket".into())),
+            ("forks", Route::Forks("acme/rocket".into())),
+            ("stargazers", Route::Stargazers("acme/rocket".into())),
+        ] {
+            let bounds = vcx.debug_bounds(selector).unwrap();
+            vcx.simulate_click(bounds.center(), Modifiers::none());
+            vcx.run_until_parked();
+            assert_eq!(opened.borrow().last(), Some(&expected), "clicking {selector}");
+        }
+        let outbox = vcx.read(|cx| hub(cx).read(cx).store.outbox(Some(1)).unwrap());
+        assert!(outbox.is_empty(), "clicking counters must not trigger star or watch mutations");
     }
 }

@@ -51,16 +51,28 @@ impl Kind {
 }
 
 /// Language, stars and forks below a repository's description.
-pub fn numbers(repo: &RepoCard, cx: &App) -> Div {
+pub fn numbers(account: u64, repo: &RepoCard, id: impl Into<SharedString>, cx: &App) -> Div {
     let p = cx.palette();
-    let number = |icon, n: u64| hstack(4.).child(octicon(icon, p.fg_muted)).child(format_count(n));
+    let prefix = id.into();
+    let stat = |kind: &'static str, icon, n: u64, what: &'static str, route: Route| {
+        let el = hstack(4.)
+            .id(SharedString::from(format!("{prefix}-{kind}")))
+            .aria_label(format!("{n} {what}"))
+            .child(octicon(icon, p.fg_muted))
+            .child(format_count(n));
+        leads_to(el, account, route).hover(|s| s.text_color(color(p.fg_link)))
+    };
     hstack(16.)
         .flex_none()
         .text_size(px(12.))
         .text_color(color(p.fg_muted))
         .children(repo.primary_language.as_ref().map(|l| language_dot(&l.name, l.hex().unwrap_or(p.fg_muted))))
-        .children((repo.stargazer_count > 0).then(|| number(Octicon::Star, repo.stargazer_count)))
-        .children((repo.fork_count > 0).then(|| number(Octicon::RepoForked, repo.fork_count)))
+        .children((repo.stargazer_count > 0).then(|| {
+            stat("stars", Octicon::Star, repo.stargazer_count, "stars", Route::Stargazers(repo.name_with_owner.clone()))
+        }))
+        .children((repo.fork_count > 0).then(|| {
+            stat("forks", Octicon::RepoForked, repo.fork_count, "forks", Route::Forks(repo.name_with_owner.clone()))
+        }))
 }
 
 /// Whether what the user typed is in the name or description.
@@ -199,7 +211,7 @@ impl ProfilePage {
                     .map(|d| div().pt(px(4.)).max_w(px(620.)).text_color(color(p.fg_muted)).child(d)),
             )
             .child(
-                numbers(repo, cx)
+                numbers(self.account, repo, format!("profile-repo-{index}"), cx)
                     .pt(px(8.))
                     .children(license.map(|l| hstack(4.).child(octicon(Octicon::Law, p.fg_muted)).child(l)))
                     .children(updated.map(|t| format!("Updated {t}"))),
