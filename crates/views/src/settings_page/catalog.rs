@@ -280,6 +280,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::General,
+        heading: "Code",
+        title: "Show file tree sidebar in files",
+        help: "Open the repository file tree sidebar by default when viewing a file.",
+        key: &["code", "file_tree"],
+        file_key: "code.file_tree",
+        default_text: "Off",
+        is_changed: |s| s.code.file_tree != Settings::default().code.file_tree,
+    },
+    SettingMeta {
+        section: AppSettings::General,
         heading: "History",
         title: "Record page history",
         help: "Save future page visits on this device.",

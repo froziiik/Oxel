@@ -338,7 +338,7 @@ impl FileView {
             find_matches: vec![],
             page_focus: None,
             jump: None,
-            show_tree: false,
+            show_tree: hub.read(cx).settings.code.file_tree,
             tree_data,
             expanded_dirs,
             sidebar_nodes,

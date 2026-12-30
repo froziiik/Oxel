@@ -323,6 +323,17 @@ impl General {
         )
     }
 
+    fn code_file_tree_row(&self, on: bool, cx: &App) -> Div {
+        toggle_row(
+            "Show file tree sidebar in files",
+            "Open the repository file tree sidebar by default when viewing a file.",
+            &["code", "file_tree"],
+            on,
+            false,
+            cx,
+        )
+    }
+
     fn offline_row(&self, ask: settings::Hold, cx: &App) -> Div {
         use settings::Hold;
         setting_row(
@@ -385,6 +396,7 @@ impl General {
             "view.header" => self.header_scroll_row(s.view.header, cx),
             "view.lists" => self.lists_scroll_row(s.view.lists, cx),
             "code.wrap_lines" => self.code_wrap_lines_row(s.code.wrap_lines, cx),
+            "code.file_tree" => self.code_file_tree_row(s.code.file_tree, cx),
             "offline.ask" => self.offline_row(s.offline.ask, cx),
             "updates.check" => self.updates_row(s.updates.check, cx),
             _ => return None,
@@ -538,7 +550,9 @@ impl Render for General {
         let scrolling = group("Scrolling", cx)
             .child(self.header_scroll_row(s.view.header, cx))
             .child(self.lists_scroll_row(s.view.lists, cx));
-        let code = group("Code", cx).child(self.code_wrap_lines_row(s.code.wrap_lines, cx));
+        let code = group("Code", cx)
+            .child(self.code_wrap_lines_row(s.code.wrap_lines, cx))
+            .child(self.code_file_tree_row(s.code.file_tree, cx));
         let groups = [
             group("Tabs", cx)
                 .children(tabs)

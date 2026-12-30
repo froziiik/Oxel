@@ -1213,3 +1213,14 @@ fn code_wrap_lines_defaults_off_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(!s.code.wrap_lines);
 }
+
+#[test]
+fn code_file_tree_defaults_off_and_validates() {
+    assert!(!Settings::parse("").0.code.file_tree);
+    let (s, problems) = Settings::parse("[code]\nfile_tree = true");
+    assert!(problems.is_empty());
+    assert!(s.code.file_tree);
+    let (s, problems) = Settings::parse("[code]\nfile_tree = 'yes'");
+    assert_eq!(problems.len(), 1);
+    assert!(!s.code.file_tree);
+}
