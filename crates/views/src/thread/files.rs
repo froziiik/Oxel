@@ -220,6 +220,7 @@ pub(super) struct Files {
     /// Per-page override chosen from the toolbar menu; `None` follows `settings.diff.view`.
     split_override: Option<bool>,
     show_tree: bool,
+    tree_override: Option<bool>,
     /// Last known content width for `diff.view = "width"`.
     last_width: f32,
     /// Tab width the current syntax colors were built with.
@@ -300,6 +301,7 @@ impl Files {
             split: false,
             split_override: None,
             show_tree: true,
+            tree_override: None,
             last_width: 0.,
             tab_width: 4,
             folded: HashMap::new(),
@@ -386,6 +388,7 @@ impl ThreadPage {
             draft.commit = self.model.sha().into();
         }
         let cfg = diff_look::current(cx);
+        files.show_tree = cfg.file_tree;
         let total = f32::from(window.viewport_size().width);
         let show_tree = files.show_tree && total >= 900.;
         let width = total - if show_tree { TREE } else { 0. } - f32::from(gutter(window)) * 2.;
@@ -415,6 +418,10 @@ impl ThreadPage {
                 state.split = next_split;
                 rearrange = true;
             }
+        }
+        if state.tree_override.is_none() && state.show_tree != cfg.file_tree {
+            state.show_tree = cfg.file_tree;
+            state.list.remeasure();
         }
         if state.tab_width != cfg.tab_width {
             state.tab_width = cfg.tab_width;
@@ -829,6 +836,10 @@ impl ThreadPage {
                 state.split = next_split;
                 need_arrange = true;
             }
+        }
+        if state.tree_override.is_none() && state.show_tree != cfg.file_tree {
+            state.show_tree = cfg.file_tree;
+            state.list.remeasure();
         }
         if state.tab_width != cfg.tab_width {
             state.tab_width = cfg.tab_width;

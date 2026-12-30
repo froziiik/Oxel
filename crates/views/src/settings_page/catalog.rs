@@ -665,6 +665,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::PullRequests,
+        heading: "Diffs",
+        title: "Show file tree sidebar",
+        help: "Open the changed files sidebar by default in pull request diffs.",
+        key: &["diff", "file_tree"],
+        file_key: "diff.file_tree",
+        default_text: "On",
+        is_changed: |s| s.diff.file_tree != Settings::default().diff.file_tree,
+    },
+    SettingMeta {
+        section: AppSettings::PullRequests,
         heading: "Reviews",
         title: "Keep line comments in Oxel until I send the review",
         help: "Otherwise they are saved as a pending review on GitHub, which only you can see.",

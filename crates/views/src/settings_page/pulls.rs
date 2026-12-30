@@ -57,6 +57,14 @@ pub(super) fn render_setting(file_key: &str, cx: &App) -> Option<Div> {
             int_stepper("context lines", &["diff", "context"], i32::from(s.diff.context), 0, 20),
             cx,
         ),
+        "diff.file_tree" => toggle_row(
+            "Show file tree sidebar",
+            "Open the changed files sidebar by default in pull request diffs.",
+            &["diff", "file_tree"],
+            s.diff.file_tree,
+            false,
+            cx,
+        ),
         "reviews.keep_drafts_local" => toggle_row(
             "Keep line comments in Oxel until I send the review",
             "Otherwise they are saved as a pending review on GitHub, which only you can see.",
@@ -89,7 +97,7 @@ pub(super) fn render_setting(file_key: &str, cx: &App) -> Option<Div> {
 
 impl Render for PullRequests {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let diff_keys = ["diff.view", "diff.tab_width", "diff.hide_whitespace", "diff.context"];
+        let diff_keys = ["diff.view", "diff.tab_width", "diff.hide_whitespace", "diff.context", "diff.file_tree"];
         let diffs = group("Diffs", cx).children(diff_keys.into_iter().filter_map(|k| render_setting(k, cx)));
         let reviews = group("Reviews", cx).children(render_setting("reviews.keep_drafts_local", cx));
         let merging = group("Merging", cx).children(render_setting("merge.method", cx));

@@ -1239,3 +1239,14 @@ fn code_readme_parses_show_collapsed_and_hide() {
     assert_eq!(problems.len(), 1);
     assert_eq!(s.code.readme, ReadmeDisplay::Show);
 }
+
+#[test]
+fn diff_file_tree_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.diff.file_tree);
+    let (s, problems) = Settings::parse("[diff]\nfile_tree = false");
+    assert!(problems.is_empty());
+    assert!(!s.diff.file_tree);
+    let (s, problems) = Settings::parse("[diff]\nfile_tree = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.diff.file_tree);
+}
