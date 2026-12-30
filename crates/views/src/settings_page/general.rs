@@ -185,6 +185,17 @@ impl General {
         )
     }
 
+    fn preload_lists_row(&self, on: bool, cx: &App) -> Div {
+        toggle_row(
+            "Preload visible list threads",
+            "Start loading the first ten visible issues and pull requests in a list after a short pause.",
+            &["view", "preload_lists"],
+            on,
+            false,
+            cx,
+        )
+    }
+
     fn link_addresses_row(&self, on: bool, cx: &App) -> Div {
         toggle_row(
             "Show link addresses",
@@ -357,6 +368,7 @@ impl General {
             "tabs.double_click_pin" => self.double_click_pin_row(s.tabs.double_click_pin, cx),
             "view.loading" => self.loading_row(s.view.loading, cx),
             "view.load_on_point" => self.load_on_point_row(s.view.load_on_point, cx),
+            "view.preload_lists" => self.preload_lists_row(s.view.preload_lists, cx),
             "view.link_addresses" => self.link_addresses_row(s.view.link_addresses, cx),
             key if key.starts_with("cards.") => return self.card_row(key, &s.cards, cx),
             "view.header" => self.header_scroll_row(s.view.header, cx),
@@ -496,7 +508,8 @@ impl Render for General {
         let offline = group("Offline", cx).child(self.offline_row(s.offline.ask, cx));
         let loading = group("Loading", cx)
             .child(self.loading_row(s.view.loading, cx))
-            .child(self.load_on_point_row(s.view.load_on_point, cx));
+            .child(self.load_on_point_row(s.view.load_on_point, cx))
+            .child(self.preload_lists_row(s.view.preload_lists, cx));
         let links = group("Links", cx).child(self.link_addresses_row(s.view.link_addresses, cx));
         let card_keys = [
             "cards.enabled",

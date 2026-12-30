@@ -44,6 +44,7 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["inbox", "opens"],
     &["view", "loading"],
     &["view", "load_on_point"],
+    &["view", "preload_lists"],
     &["view", "link_addresses"],
     &["view", "header"],
     &["view", "lists"],
@@ -345,6 +346,7 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "inbox.opens" => format!("{:?}", s.inbox.opens),
         "view.loading" => format!("{:?}", s.view.loading),
         "view.load_on_point" => bool_word(s.view.load_on_point),
+        "view.preload_lists" => bool_word(s.view.preload_lists),
         "view.link_addresses" => bool_word(s.view.link_addresses),
         "view.header" => format!("{:?}", s.view.header),
         "view.lists" => format!("{:?}", s.view.lists),
@@ -720,15 +722,17 @@ message_command = "evil-array"
 
     #[test]
     fn view_scrolling_settings_export_and_import() {
-        let res =
-            export_toml("[view]\nheader = \"stays\"\nlists = \"box\"\nwidth = \"wide\"\nanimate_images = false\n")
-                .unwrap();
+        let res = export_toml(
+            "[view]\nheader = \"stays\"\nlists = \"box\"\nwidth = \"wide\"\nanimate_images = false\npreload_lists = false\n",
+        )
+        .unwrap();
         assert!(res.toml.contains("header = \"stays\""), "{}", res.toml);
         assert!(res.toml.contains("lists = \"box\""), "{}", res.toml);
         assert!(res.toml.contains("width = \"wide\""), "{}", res.toml);
         assert!(res.toml.contains("animate_images = false"), "{}", res.toml);
+        assert!(res.toml.contains("preload_lists = false"), "{}", res.toml);
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
-        assert_eq!(plan.changes.len(), 4, "{:?}", plan.changes);
+        assert_eq!(plan.changes.len(), 5, "{:?}", plan.changes);
     }
 
     #[test]

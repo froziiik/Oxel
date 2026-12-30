@@ -1176,3 +1176,14 @@ fn view_animate_images_defaults_on_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(s.view.animate_images);
 }
+
+#[test]
+fn view_preload_lists_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.view.preload_lists);
+    let (s, problems) = Settings::parse("[view]\npreload_lists = false");
+    assert!(problems.is_empty());
+    assert!(!s.view.preload_lists);
+    let (s, problems) = Settings::parse("[view]\npreload_lists = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.view.preload_lists);
+}

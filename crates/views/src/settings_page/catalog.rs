@@ -150,6 +150,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::General,
+        heading: "Loading",
+        title: "Preload visible list threads",
+        help: "Start loading the first ten visible issues and pull requests in a list after a short pause.",
+        key: &["view", "preload_lists"],
+        file_key: "view.preload_lists",
+        default_text: "On",
+        is_changed: |s| s.view.preload_lists != Settings::default().view.preload_lists,
+    },
+    SettingMeta {
+        section: AppSettings::General,
         heading: "Links",
         title: "Show link addresses",
         help: "Show where a link leads at the bottom of the window while you point at it.",
