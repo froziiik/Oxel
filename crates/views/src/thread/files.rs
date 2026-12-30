@@ -266,6 +266,7 @@ pub(super) struct Files {
     notes: HashMap<String, Vec<Annotation>>,
     marked_by: Vec<u64>,
     show_notes: bool,
+    collapse_generated: bool,
     /// Files that pass the filter. `None` when the tree has to be made anew.
     order: Option<Vec<usize>>,
     /// How many files are viewed, how many renamed files are hidden, and how many comments each has.
@@ -329,6 +330,7 @@ impl Files {
             notes: HashMap::new(),
             marked_by: vec![],
             show_notes: true,
+            collapse_generated: true,
             order: None,
             viewed: 0,
             hidden_renamed: 0,
@@ -397,6 +399,7 @@ impl ThreadPage {
         files.quiet = cfg.hide_whitespace;
         files.tab_width = cfg.tab_width;
         files.show_notes = cfg.check_marks;
+        files.collapse_generated = cfg.collapse_generated;
         self.files = Some(files);
         self.load_files(cx);
     }
@@ -425,6 +428,10 @@ impl ThreadPage {
         }
         if state.show_notes != cfg.check_marks {
             state.show_notes = cfg.check_marks;
+            rearrange = true;
+        }
+        if state.collapse_generated != cfg.collapse_generated {
+            state.collapse_generated = cfg.collapse_generated;
             rearrange = true;
         }
         if state.tab_width != cfg.tab_width {
@@ -562,7 +569,11 @@ impl ThreadPage {
             if !file.packages.is_empty() {
                 rows.push(FileRow::Packages(f));
             }
-            if file.dull.is_some() && !file.diff.rows.is_empty() && !state.opened.contains(path) {
+            if state.collapse_generated
+                && file.dull.is_some()
+                && !file.diff.rows.is_empty()
+                && !state.opened.contains(path)
+            {
                 rows.push(FileRow::Closed(f));
                 rows.extend(pending_left.into_iter().flat_map(pending_rows));
                 rows.push(FileRow::End(f));

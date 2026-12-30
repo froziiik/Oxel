@@ -685,6 +685,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::PullRequests,
+        heading: "Diffs",
+        title: "Collapse generated and lock files",
+        help: "Start generated, vendored and lock files collapsed in pull request diffs.",
+        key: &["diff", "collapse_generated"],
+        file_key: "diff.collapse_generated",
+        default_text: "On",
+        is_changed: |s| s.diff.collapse_generated != Settings::default().diff.collapse_generated,
+    },
+    SettingMeta {
+        section: AppSettings::PullRequests,
         heading: "Reviews",
         title: "Keep line comments in Oxel until I send the review",
         help: "Otherwise they are saved as a pending review on GitHub, which only you can see.",

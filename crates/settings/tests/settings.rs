@@ -1261,3 +1261,14 @@ fn diff_check_marks_defaults_on_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(s.diff.check_marks);
 }
+
+#[test]
+fn diff_collapse_generated_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.diff.collapse_generated);
+    let (s, problems) = Settings::parse("[diff]\ncollapse_generated = false");
+    assert!(problems.is_empty());
+    assert!(!s.diff.collapse_generated);
+    let (s, problems) = Settings::parse("[diff]\ncollapse_generated = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.diff.collapse_generated);
+}

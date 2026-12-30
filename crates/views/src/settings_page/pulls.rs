@@ -73,6 +73,14 @@ pub(super) fn render_setting(file_key: &str, cx: &App) -> Option<Div> {
             false,
             cx,
         ),
+        "diff.collapse_generated" => toggle_row(
+            "Collapse generated and lock files",
+            "Start generated, vendored and lock files collapsed in pull request diffs.",
+            &["diff", "collapse_generated"],
+            s.diff.collapse_generated,
+            false,
+            cx,
+        ),
         "reviews.keep_drafts_local" => toggle_row(
             "Keep line comments in Oxel until I send the review",
             "Otherwise they are saved as a pending review on GitHub, which only you can see.",
@@ -112,6 +120,7 @@ impl Render for PullRequests {
             "diff.context",
             "diff.file_tree",
             "diff.check_marks",
+            "diff.collapse_generated",
         ];
         let diffs = group("Diffs", cx).children(diff_keys.into_iter().filter_map(|k| render_setting(k, cx)));
         let reviews = group("Reviews", cx).children(render_setting("reviews.keep_drafts_local", cx));
