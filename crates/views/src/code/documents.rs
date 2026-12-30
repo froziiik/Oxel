@@ -89,9 +89,8 @@ pub(crate) fn outline(blocks: &[Block]) -> Vec<(usize, u8, String)> {
 }
 
 impl CodePage {
-    /// Finds the documents of this folder, and shows the chosen one.
-    pub(super) fn reload_documents(&mut self, rev: &str, cx: &App) {
-        self.read_minutes = 0;
+    /// Finds the documents of this folder, and shows the chosen one. Returns true when parsed blocks changed.
+    pub(super) fn reload_documents(&mut self, rev: &str, cx: &App) -> bool {
         self.documents = documents(&self.finder_files, &self.path);
         self.document = self.document.min(self.documents.len().saturating_sub(1));
         let chosen = self.documents.get(self.document).cloned();
@@ -100,8 +99,11 @@ impl CodePage {
         let estimate = chosen.as_ref().is_none_or(|doc| doc.label == "README");
         let path = chosen.map(|doc| doc.path).unwrap_or_default();
         if path.is_empty() && !readme {
+            let had = !self.readme_blocks.is_empty();
             self.readme_blocks.clear();
-            return;
+            self.readme_source = None;
+            self.read_minutes = 0;
+            return had;
         }
         let drawn = readme || is_markdown(&path);
         let want: Want = match drawn {
@@ -114,6 +116,17 @@ impl CodePage {
             self.want(want, max_age_for(rev), cx);
         }
         let saved = crate::hub(cx).read(cx).store.page(self.account, &key).ok().flatten();
+        let next_source = saved.as_ref().map(|page| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            page.body.hash(&mut h);
+            (key.clone(), path.clone(), h.finish())
+        });
+        if next_source == self.readme_source {
+            return false;
+        }
+        self.readme_source = next_source;
+        self.read_minutes = 0;
         self.readme_blocks = match saved {
             Some(saved) if drawn => {
                 // Until the files are known, the README's folder isn't either. It's nearly always the top.
@@ -126,6 +139,7 @@ impl CodePage {
         if estimate {
             self.read_minutes = prose_words(&self.readme_blocks).div_ceil(220);
         }
+        true
     }
 
     fn show_document(&mut self, index: usize, cx: &mut Context<Self>) {

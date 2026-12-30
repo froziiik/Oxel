@@ -413,6 +413,8 @@ pub struct CodePage {
     /// Commits up to `rev`. Only known at the top of the repository.
     commit_count: Option<u64>,
     readme_blocks: Vec<Block>,
+    /// `(store_key, path, body_hash)` of `readme_blocks`, to avoid re-parsing unchanged documents on unrelated page updates.
+    readme_source: Option<(String, String, u64)>,
     read_minutes: usize,
     /// README, license and the like of this folder, and which one shows.
     documents: Vec<documents::Document>,
@@ -514,7 +516,7 @@ impl CodePage {
             Change::Page(acc, key)
                 if *acc == this.account && (this.keys.contains(key) || this.comparison_key.as_ref() == Some(key)) =>
             {
-                this.reload(window, cx);
+                this.reload(Some(key), window, cx);
                 if *key == sync::insights::contributors(&this.repo).key() {
                     this.retry_contributors(cx);
                 }
@@ -564,6 +566,7 @@ impl CodePage {
             more_people: false,
             commit_count: None,
             readme_blocks: vec![],
+            readme_source: None,
             read_minutes: 0,
             documents: vec![],
             document: 0,
@@ -615,7 +618,7 @@ impl CodePage {
         if this.path.is_empty() {
             this.want(sync::repos::my_forks(), MY_FORKS_FRESH, cx);
         }
-        this.reload(window, cx);
+        this.reload(None, window, cx);
         this.ask(max_age_for(&this.effective_rev()), cx);
         if this.empty {
             this.look_whether_filled(cx);
@@ -731,7 +734,8 @@ impl CodePage {
         let rev = self.effective_rev();
         if self.path.is_empty() {
             // Secondary metadata runs in the background so the 4 fetchers stay free for files and README.
-            self.want_with(wants::releases(&self.repo), Priority::Background, FRESH, cx);
+            self.want_with(wants::latest_releases(&self.repo), Priority::Background, FRESH, cx);
+            self.keys.insert(wants::releases(&self.repo).key());
             self.want_with(sync::activity::deployments(&self.repo, None, None), Priority::Background, FRESH, cx);
             self.want_with(wants::contributors(&self.repo), Priority::Background, FRESH, cx);
             self.want_with(sync::insights::contributors(&self.repo), Priority::Background, FRESH, cx);
@@ -774,22 +778,26 @@ impl CodePage {
         self.commit_count = None;
         self.comparison = None;
         self.comparison_key = None;
+        self.readme_source = None;
         // Another place starts at its top.
         self.rows.clear();
+        self.list.reset(0);
         self.selected = None;
         self.picker_open = false;
         self.finder_open = false;
         self.branch_repair_tried = false;
-        self.reload(window, cx);
+        self.reload(None, window, cx);
         self.ask(max_age_for(&self.effective_rev()), cx);
         self.focus.clone().focus(window, cx);
         cx.notify();
     }
 
-    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn reload(&mut self, changed: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let store = hub(cx).read(cx).store.clone();
         let repo_key = wants::repository(&self.repo).key();
-        self.repo_info = store.page_as(self.account, &repo_key).ok().flatten();
+        if changed.is_none() || changed == Some(repo_key.as_str()) {
+            self.repo_info = store.page_as(self.account, &repo_key).ok().flatten();
+        }
         let new_default = self.repo_info.as_ref().map(|r| r.default_branch.clone()).unwrap_or_default();
         self.check_filled(cx);
         self.compare_with_upstream(cx);
@@ -798,7 +806,9 @@ impl CodePage {
 
         // Branches & tags (if fetched for picker or slash-branch repair).
         let br_key = wants::branches_rest(&self.repo).key();
-        if let Ok(Some(list)) = store.list::<BranchSummary>(self.account, &br_key) {
+        if (changed.is_none() || changed == Some(br_key.as_str()))
+            && let Ok(Some(list)) = store.list::<BranchSummary>(self.account, &br_key)
+        {
             self.branches = list;
         }
         // Deep links to a non-default branch need the branch list once to confirm it's a branch (not a tag/SHA).
@@ -835,7 +845,9 @@ impl CodePage {
             self.comparison_key = None;
         }
         let tg_key = wants::tags(&self.repo).key();
-        if let Ok(Some(list)) = store.list::<TagItem>(self.account, &tg_key) {
+        if (changed.is_none() || changed == Some(tg_key.as_str()))
+            && let Ok(Some(list)) = store.list::<TagItem>(self.account, &tg_key)
+        {
             self.tags = list;
         }
 
@@ -872,8 +884,10 @@ impl CodePage {
             }
         }
 
-        // Recursive tree.
-        if let Ok(Some(tree)) = store.page_as::<GitTree>(self.account, &tree_key) {
+        // Recursive tree (skip multi-MB JSON re-parse on unrelated updates).
+        if (changed.is_none() || changed == Some(tree_key.as_str()) || self.tree.is_none())
+            && let Ok(Some(tree)) = store.page_as::<GitTree>(self.account, &tree_key)
+        {
             let tree = Arc::new(tree);
             self.finder_files = tree.tree.iter().filter(|e| e.kind == "blob").map(|e| e.path.clone()).collect();
             if self.finder_open {
@@ -889,7 +903,12 @@ impl CodePage {
         }
 
         // Folder contents (may also reveal single file when tree isn't loaded yet).
-        if !self.is_file {
+        if !self.is_file
+            && (changed.is_none()
+                || changed == Some(contents_key.as_str())
+                || changed == Some(tree_key.as_str())
+                || self.entries.is_empty())
+        {
             if let Ok(Some(list)) = store.page_as::<Vec<ContentEntry>>(self.account, &contents_key) {
                 self.entries = folder::entries_from_contents(&list, self.tree.as_deref());
             } else if let Ok(Some(single)) = store.page_as::<ContentEntry>(self.account, &contents_key)
@@ -904,34 +923,46 @@ impl CodePage {
 
         // Latest commit for current path.
         let commits_key = wants::commits(&self.repo, &rev, &self.path, 1).key();
-        if let Ok(Some(list)) = store.page_as::<Vec<CommitItem>>(self.account, &commits_key) {
+        if (changed.is_none() || changed == Some(commits_key.as_str()))
+            && let Ok(Some(list)) = store.page_as::<Vec<CommitItem>>(self.account, &commits_key)
+        {
             self.people = if self.is_file { contributors::file_people(&list) } else { vec![] };
             self.more_people = list.len() >= 30;
             self.latest_commit = list.into_iter().next();
         }
         if let Some(sha) = self.latest_commit.as_ref().map(|c| c.sha.clone()).filter(|sha| wants::is_full_sha(sha)) {
             let want = wants::commit_checks(&self.repo, std::slice::from_ref(&sha));
-            let saved = store.page_as::<serde_json::Value>(self.account, &want.key()).ok().flatten();
-            self.latest_checks = saved.and_then(|answer| parse_commit_checks(&answer, 1).remove(&sha));
+            let checks_key = want.key();
+            if changed.is_none() || changed == Some(checks_key.as_str()) || changed == Some(commits_key.as_str()) {
+                let saved = store.page_as::<serde_json::Value>(self.account, &checks_key).ok().flatten();
+                self.latest_checks = saved.and_then(|answer| parse_commit_checks(&answer, 1).remove(&sha));
+            }
             let running = self.latest_checks.is_some_and(|c| c.state == github::lists::CheckState::Running);
-            if running || !self.keys.contains(&want.key()) {
+            if running || !self.keys.contains(&checks_key) {
                 self.want(want, FRESH, cx);
             }
         }
 
         // Last commit per folder entry, a batch of them at a time.
         if !self.is_file && !self.entries.is_empty() {
-            let paths: Vec<String> = self.entries.iter().map(|e| e.path.clone()).collect();
-            self.entry_commits = vec![None; paths.len()];
-            for (n, batch) in paths.chunks(wants::MAX_FOLDER_COMMITS).take(MOST_BATCHES).enumerate() {
-                let want = wants::folder_commits(&self.repo, &rev, batch);
-                let key = want.key();
-                if let Ok(Some(val)) = store.page_as::<serde_json::Value>(self.account, &key) {
-                    let from = n * wants::MAX_FOLDER_COMMITS;
-                    let found = parse_folder_commits(&val, batch.len());
-                    self.entry_commits.splice(from..from + batch.len(), found);
-                } else if !self.keys.contains(&key) {
-                    self.want(want, max_age_for(&rev), cx);
+            let need_commits = changed.is_none()
+                || changed == Some(contents_key.as_str())
+                || changed == Some(tree_key.as_str())
+                || changed.is_some_and(|k| k.starts_with("graphql:FolderCommits:"))
+                || self.entry_commits.len() != self.entries.len();
+            if need_commits {
+                let paths: Vec<String> = self.entries.iter().map(|e| e.path.clone()).collect();
+                self.entry_commits = vec![None; paths.len()];
+                for (n, batch) in paths.chunks(wants::MAX_FOLDER_COMMITS).take(MOST_BATCHES).enumerate() {
+                    let want = wants::folder_commits(&self.repo, &rev, batch);
+                    let key = want.key();
+                    if let Ok(Some(val)) = store.page_as::<serde_json::Value>(self.account, &key) {
+                        let from = n * wants::MAX_FOLDER_COMMITS;
+                        let found = parse_folder_commits(&val, batch.len());
+                        self.entry_commits.splice(from..from + batch.len(), found);
+                    } else if !self.keys.contains(&key) {
+                        self.want(want, max_age_for(&rev), cx);
+                    }
                 }
             }
         }
@@ -939,27 +970,33 @@ impl CodePage {
         // Repo home extras: commit count, README, languages, latest release.
         if self.path.is_empty() {
             let count_key = wants::commit_count(&self.repo, &rev).key();
-            if let Ok(Some(answer)) = store.page_as::<serde_json::Value>(self.account, &count_key) {
+            if (changed.is_none() || changed == Some(count_key.as_str()))
+                && let Ok(Some(answer)) = store.page_as::<serde_json::Value>(self.account, &count_key)
+            {
                 self.commit_count = parse_commit_count(&answer);
             }
             let lang_key = wants::languages(&self.repo).key();
-            if let Ok(Some(langs)) = store.page_as::<Languages>(self.account, &lang_key) {
+            if (changed.is_none() || changed == Some(lang_key.as_str()))
+                && let Ok(Some(langs)) = store.page_as::<Languages>(self.account, &lang_key)
+            {
                 self.languages = langs;
             }
             let deployed = sync::activity::deployments(&self.repo, None, None).key();
-            self.deployed = store.page_as(self.account, &deployed).ok().flatten();
+            if changed.is_none() || changed == Some(deployed.as_str()) {
+                self.deployed = store.page_as(self.account, &deployed).ok().flatten();
+            }
             let stats_key = sync::insights::contributors(&self.repo).key();
-            let stats = store
-                .page_as::<Vec<ContributorStats>>(self.account, &stats_key)
-                .ok()
-                .flatten()
-                .map(|list| contributors::from_stats(&list))
-                .filter(|list| !list.is_empty());
-            if let Some(list) = stats {
-                self.contributors = list;
-            } else {
-                let contrib_key = wants::contributors(&self.repo).key();
-                if let Ok(Some(list)) = store.page_as::<Vec<Contributor>>(self.account, &contrib_key) {
+            let contrib_key = wants::contributors(&self.repo).key();
+            if changed.is_none() || changed == Some(stats_key.as_str()) || changed == Some(contrib_key.as_str()) {
+                let stats = store
+                    .page_as::<Vec<ContributorStats>>(self.account, &stats_key)
+                    .ok()
+                    .flatten()
+                    .map(|list| contributors::from_stats(&list))
+                    .filter(|list| !list.is_empty());
+                if let Some(list) = stats {
+                    self.contributors = list;
+                } else if let Ok(Some(list)) = store.page_as::<Vec<Contributor>>(self.account, &contrib_key) {
                     self.contributors = list;
                 }
             }
@@ -972,15 +1009,26 @@ impl CodePage {
                 self.packages.clear();
             }
             let rel_key = wants::releases(&self.repo).key();
-            if let Ok(Some(rels)) = store.list::<Release>(self.account, &rel_key) {
-                self.latest_release = rels.into_iter().find(|r| !r.draft);
+            let latest_rel_key = wants::latest_releases(&self.repo).key();
+            if changed.is_none() || changed == Some(rel_key.as_str()) || changed == Some(latest_rel_key.as_str()) {
+                let rels = store
+                    .page_as::<Vec<Release>>(self.account, &rel_key)
+                    .ok()
+                    .flatten()
+                    .or_else(|| store.page_as::<Vec<Release>>(self.account, &latest_rel_key).ok().flatten());
+                if let Some(rels) = rels {
+                    self.latest_release = rels.into_iter().find(|r| !r.draft);
+                }
             }
         }
-        if self.is_file {
+        let readme_changed = if self.is_file {
+            let had = !self.readme_blocks.is_empty();
             self.readme_blocks.clear();
+            self.readme_source = None;
+            had
         } else {
-            self.reload_documents(&rev, cx);
-        }
+            self.reload_documents(&rev, cx)
+        };
         self.reload_citation(&rev, cx);
 
         // Ensure FileView exists when viewing a file.
@@ -1020,25 +1068,29 @@ impl CodePage {
                 .engine
                 .page_state(self.account, &wants::contents(&self.repo, &self.effective_rev(), &self.path).key())
                 .loading;
-        self.arrange_rows();
-        if !self.is_file {
+        self.arrange_rows_with(readme_changed);
+        if !self.is_file && readme_changed {
             find::refresh(self, cx);
         }
         cx.notify();
     }
 
     fn arrange_rows(&mut self) {
+        self.arrange_rows_with(true);
+    }
+
+    fn arrange_rows_with(&mut self, remeasure_unchanged: bool) {
         let mut rows = Vec::new();
         if self.path.is_empty() {
             rows.push(BrowseRow::Title);
         }
         if self.making.is_some() {
-            self.show_rows(vec![BrowseRow::Making]);
+            self.show_rows(vec![BrowseRow::Making], remeasure_unchanged);
             return;
         }
         if self.empty && self.path.is_empty() {
             rows.push(BrowseRow::Setup);
-            self.show_rows(rows);
+            self.show_rows(rows, remeasure_unchanged);
             return;
         }
         rows.push(BrowseRow::Controls);
@@ -1067,21 +1119,23 @@ impl CodePage {
             rows.extend((0..self.readme_blocks.len()).map(BrowseRow::ReadmeBlock));
         }
         rows.push(BrowseRow::Rest);
-        self.show_rows(rows);
+        self.show_rows(rows, remeasure_unchanged);
     }
 
-    fn show_rows(&mut self, rows: Vec<BrowseRow>) {
+    fn show_rows(&mut self, rows: Vec<BrowseRow>, remeasure_unchanged: bool) {
         if rows == self.rows {
-            self.list.remeasure();
+            if remeasure_unchanged {
+                self.list.remeasure();
+            }
             return;
         }
-        // News from GitHub must not move what is being read.
-        let at = (!self.rows.is_empty()).then(|| self.list.logical_scroll_top());
-        self.list.reset(rows.len());
-        if let Some(at) = at {
-            self.list.scroll_to(at);
-        }
+        let same = self.rows.iter().zip(&rows).take_while(|(a, b)| a == b).count();
+        let max_tail = self.rows.len().min(rows.len()) - same;
+        let tail = self.rows.iter().rev().zip(rows.iter().rev()).take(max_tail).take_while(|(a, b)| a == b).count();
+        let old_len = self.rows.len();
+        let new_len = rows.len();
         self.rows = rows;
+        self.list.splice(same..old_len - tail, new_len - same - tail);
     }
 
     fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2343,5 +2397,42 @@ mod tests {
             p.navigate("main".into(), String::new(), window, cx);
             assert!(p.comparison.is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn repo_home_uses_single_page_latest_releases_and_keeps_scroll_on_sidebar_updates(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let github = testing::demo(dir.path(), cx);
+        let window = cx.add_window(|window, cx| {
+            CodePage::new(1, "acme/rocket".into(), String::new(), String::new(), None, window, cx)
+        });
+        testing::until(cx, "readme and latest release loaded", |cx| {
+            window.read_with(cx, |p, _| !p.readme_blocks.is_empty() && p.latest_release.is_some()).unwrap_or(false)
+        });
+        let reqs = github.requests();
+        assert!(
+            reqs.iter().any(|r| r.path == "/repos/acme/rocket/releases?per_page=10"),
+            "CodePage should fetch single-page latest_releases"
+        );
+        assert!(
+            !reqs.iter().any(|r| r.path == "/repos/acme/rocket/releases?per_page=30"),
+            "CodePage should not trigger full paginated Want::Rest releases fetch"
+        );
+
+        let _ = window.update(cx, |p, _, _| {
+            p.list.scroll_to(ListOffset { item_ix: 4, offset_in_item: px(10.) });
+        });
+        let store = cx.update(|cx| crate::hub(cx).read(cx).store.clone());
+        store.save_page(1, &wants::languages("acme/rocket").key(), r#"{"Rust": 99999}"#, None, None).unwrap();
+        cx.run_until_parked();
+        window
+            .read_with(cx, |p, _| {
+                assert_eq!(
+                    p.list.logical_scroll_top(),
+                    ListOffset { item_ix: 4, offset_in_item: px(10.) },
+                    "sidebar metadata updates must not reset scroll position"
+                );
+            })
+            .unwrap();
     }
 }
