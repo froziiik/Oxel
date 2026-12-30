@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static FULL_DATES: AtomicBool = AtomicBool::new(false);
+static TWELVE_HOUR: AtomicBool = AtomicBool::new(false);
 
 /// Switches whether `ago`, `ago_unix` and `short_ago` show full local dates instead of relative ones.
 pub fn set_full_dates(full: bool) {
@@ -11,6 +12,15 @@ pub fn set_full_dates(full: bool) {
 
 pub fn full_dates() -> bool {
     FULL_DATES.load(Ordering::Relaxed)
+}
+
+/// Switches whether formatted times use 12-hour ("2:05 PM") instead of 24-hour ("14:05") clocks.
+pub fn set_twelve_hour(twelve: bool) {
+    TWELVE_HOUR.store(twelve, Ordering::Relaxed);
+}
+
+pub fn twelve_hour() -> bool {
+    TWELVE_HOUR.load(Ordering::Relaxed)
 }
 
 /// Unix seconds for "2026-12-23T01:02:03Z". GitHub always sends UTC.
@@ -120,7 +130,7 @@ pub fn ago_unix(then: i64, now: i64) -> String {
 
 /// The width of a column of times: `relative` points, or enough for a full date when those are shown.
 pub fn column(relative: f32) -> f32 {
-    if full_dates() { relative.max(126.) } else { relative }
+    if full_dates() { relative.max(if twelve_hour() { 142. } else { 126. }) } else { relative }
 }
 
 /// Always the relative form ("3 hours ago", "yesterday", "on Dec 3").
@@ -140,12 +150,30 @@ pub fn relative_unix(then: i64, now: i64) -> String {
     }
 }
 
-/// "26 Dec 2026, 14:05" in the given time zone (`offset` seconds east of UTC).
-pub fn full_unix_at(unix: i64, offset: i64) -> String {
+fn clock_hm(mins: i64, twelve: bool) -> String {
+    let (h, m) = (mins / 60, mins % 60);
+    if !twelve {
+        return format!("{h:02}:{m:02}");
+    }
+    let (h12, suffix) = match h {
+        0 => (12, "AM"),
+        1..=11 => (h, "AM"),
+        12 => (12, "PM"),
+        _ => (h - 12, "PM"),
+    };
+    format!("{h12}:{m:02} {suffix}")
+}
+
+fn full_unix_at_clock(unix: i64, offset: i64, twelve: bool) -> String {
     let local = unix + offset;
     let (y, m, d) = date(local);
     let mins = local.rem_euclid(86_400) / 60;
-    format!("{d} {} {y}, {:02}:{:02}", MONTHS[(m - 1).min(11)], mins / 60, mins % 60)
+    format!("{d} {} {y}, {}", MONTHS[(m - 1).min(11)], clock_hm(mins, twelve))
+}
+
+/// "26 Dec 2026, 14:05" (or "26 Dec 2026, 2:05 PM") in the given time zone (`offset` seconds east of UTC).
+pub fn full_unix_at(unix: i64, offset: i64) -> String {
+    full_unix_at_clock(unix, offset, twelve_hour())
 }
 
 /// "26 Dec 2026, 14:05" in local time.
@@ -153,16 +181,30 @@ pub fn full_unix(unix: i64) -> String {
     full_unix_at(unix, local_offset_at(unix))
 }
 
-fn precise_at(unix: i64, offset: i64) -> String {
+fn precise_at_clock(unix: i64, offset: i64, twelve: bool) -> String {
+    let local = unix + offset;
+    let (y, m, d) = date(local);
+    let day_secs = local.rem_euclid(86_400);
+    let (h, min, sec) = (day_secs / 3600, (day_secs % 3600) / 60, day_secs % 60);
     let minutes = offset.unsigned_abs() / 60;
     let sign = if offset < 0 { '-' } else { '+' };
-    format!(
-        "{}:{:02} UTC{sign}{:02}:{:02}",
-        full_unix_at(unix, offset),
-        unix.rem_euclid(60),
-        minutes / 60,
-        minutes % 60
-    )
+    let month = MONTHS[(m - 1).min(11)];
+    let time = if !twelve {
+        format!("{h:02}:{min:02}:{sec:02}")
+    } else {
+        let (h12, suffix) = match h {
+            0 => (12, "AM"),
+            1..=11 => (h, "AM"),
+            12 => (12, "PM"),
+            _ => (h - 12, "PM"),
+        };
+        format!("{h12}:{min:02}:{sec:02} {suffix}")
+    };
+    format!("{d} {month} {y}, {time} UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn precise_at(unix: i64, offset: i64) -> String {
+    precise_at_clock(unix, offset, twelve_hour())
 }
 
 pub fn timestamp(text: &str, now: i64) -> gpui_kit::Div {
@@ -265,7 +307,7 @@ pub fn until(at: i64, now: i64, offset: i64) -> String {
         2..=6 => DAYS[(day(at) + 3).rem_euclid(7) as usize].into(),
         n => format!("in {n} days,"),
     };
-    format!("{name} {:02}:{:02}", minutes / 60, minutes % 60)
+    format!("{name} {}", clock_hm(minutes, twelve_hour()))
 }
 
 /// The heading a row belongs under when a list is grouped by date. `offset` is the time zone.
@@ -359,5 +401,16 @@ mod tests {
         // Crossing midnight backwards.
         let early = parse("2026-01-01T01:30:00Z").unwrap();
         assert_eq!(full_unix_at(early, -2 * 3600), "31 Dec 2025, 23:30");
+    }
+
+    #[test]
+    fn formats_twelve_hour_clocks_for_midnight_noon_and_afternoon() {
+        let midnight = parse("2026-12-26T00:05:00Z").unwrap();
+        let noon = parse("2026-12-26T12:05:00Z").unwrap();
+        let evening = parse("2026-12-26T21:45:09Z").unwrap();
+        assert_eq!(full_unix_at_clock(midnight, 0, true), "26 Dec 2026, 12:05 AM");
+        assert_eq!(full_unix_at_clock(noon, 0, true), "26 Dec 2026, 12:05 PM");
+        assert_eq!(full_unix_at_clock(evening, 0, true), "26 Dec 2026, 9:45 PM");
+        assert_eq!(precise_at_clock(evening, -12600, true), "26 Dec 2026, 6:15:09 PM UTC-03:30");
     }
 }

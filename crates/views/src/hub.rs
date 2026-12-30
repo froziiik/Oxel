@@ -254,6 +254,7 @@ impl Hub {
     pub fn reload_settings(&mut self) {
         let (settings, problems) = self.settings_file.current();
         ui::time::set_full_dates(settings.dates == settings::Dates::Full);
+        ui::time::set_twelve_hour(settings.time_format == settings::TimeFormat::Twelve);
         ui::set_animate_images(settings.view.animate_images);
         crate::bits::set_page_width(settings.view.width);
         if self.settings.history.record != settings.history.record {

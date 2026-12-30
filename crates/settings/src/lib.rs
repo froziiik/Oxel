@@ -18,6 +18,7 @@ pub const TEMPLATE: &str = "\
 ## Oxel settings — uncomment any option to override its default.
 # density = \"comfortable\" # \"comfortable\" or \"compact\"
 # dates = \"relative\" # \"relative\" (\"3 days ago\") or \"full\" (\"26 Dec 2026, 14:05\")
+# time_format = \"24h\" # \"24h\" (\"14:05\") or \"12h\" (\"2:05 PM\")
 # global_shortcut = \"\" # shows Oxel from any app, for example \"ctrl-alt-g\"
 # [theme]
 # mode = \"system\" # \"system\", \"light\" or \"dark\"
@@ -192,9 +193,17 @@ cfg_enum! {
     // Which changes made offline wait for the user once GitHub is back.
     Hold { Comments, Nothing, Everything }
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeFormat {
+    #[default]
+    #[serde(rename = "24h")]
+    TwentyFour,
+    #[serde(rename = "12h")]
+    Twelve,
+}
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
-    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
     #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
     #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
     #[derive(Eq)] View { loading: Loading, load_on_point: bool, preload_lists: bool, link_addresses: bool, header: Header, lists: Lists, width: PageWidth, animate_images: bool }
@@ -390,6 +399,7 @@ impl Settings {
         const DIFF_VIEWS: &[(&str, DiffView)] =
             &[("unified", DiffView::Unified), ("split", DiffView::Split), ("width", DiffView::Width)];
         const DATE_STYLES: &[(&str, Dates)] = &[("relative", Dates::Relative), ("full", Dates::Full)];
+        const TIME_FORMATS: &[(&str, TimeFormat)] = &[("24h", TimeFormat::TwentyFour), ("12h", TimeFormat::Twelve)];
         const README_DISPLAYS: &[(&str, ReadmeDisplay)] =
             &[("show", ReadmeDisplay::Show), ("collapsed", ReadmeDisplay::Collapsed), ("hide", ReadmeDisplay::Hide)];
         const PROFILE_TABS: &[(&str, ProfileDefaultTab)] =
@@ -427,6 +437,7 @@ impl Settings {
                     "hide_whitespace" => c.bool(&mut s.diff.hide_whitespace, "diff.hide_whitespace", v, sp),
                     "context" => c.set(&mut s.diff.context, v, sp, v.as_integer().filter(|n| (0..=20).contains(n)).map(|n| n as u8), "diff.context must be a number from 0 to 20.")),
                 "dates" => c.en(&mut s.dates, "dates", item, sp, "\"relative\" or \"full\"", DATE_STYLES),
+                "time_format" => c.en(&mut s.time_format, "time_format", item, sp, "\"24h\" or \"12h\"", TIME_FORMATS),
                 "tabs" => walk!(c, "tabs", item, sp, |c, k, v, sp|
                     "restore" => c.en(&mut s.tabs.restore,"tabs.restore",v,sp,"all, pinned or none",&[("all",Restore::All),("pinned",Restore::Pinned),("none",Restore::None)]),
                     "first" => c.start(&mut s.tabs.first, "tabs.first", v, sp),

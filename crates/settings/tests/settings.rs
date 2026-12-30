@@ -1187,3 +1187,18 @@ fn view_preload_lists_defaults_on_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(s.view.preload_lists);
 }
+
+#[test]
+fn time_format_parses_24h_and_12h() {
+    use settings::TimeFormat;
+    assert_eq!(Settings::parse("").0.time_format, TimeFormat::TwentyFour);
+    let (s, problems) = Settings::parse("time_format = '12h'");
+    assert!(problems.is_empty());
+    assert_eq!(s.time_format, TimeFormat::Twelve);
+    let (s, problems) = Settings::parse("time_format = '24h'");
+    assert!(problems.is_empty());
+    assert_eq!(s.time_format, TimeFormat::TwentyFour);
+    let (s, problems) = Settings::parse("time_format = 'ampm'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.time_format, TimeFormat::TwentyFour);
+}

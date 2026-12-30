@@ -15,6 +15,7 @@ pub const MAX_IMPORT_BYTES: usize = 1_048_576;
 pub const EXPORTABLE: &[&[&str]] = &[
     &["density"],
     &["dates"],
+    &["time_format"],
     &["global_shortcut"],
     &["theme", "mode"],
     &["theme", "light"],
@@ -311,6 +312,10 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
     match key.as_str() {
         "density" => format!("{:?}", s.density),
         "dates" => format!("{:?}", s.dates),
+        "time_format" => match s.time_format {
+            crate::TimeFormat::TwentyFour => "24-hour".into(),
+            crate::TimeFormat::Twelve => "12-hour".into(),
+        },
         "global_shortcut" => {
             if s.global_shortcut.is_empty() {
                 "None".into()
@@ -756,5 +761,14 @@ message_command = "evil-array"
         assert!(res.toml.contains("labels = false"), "{}", res.toml);
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
         assert_eq!(plan.changes.len(), 2, "{:?}", plan.changes);
+    }
+
+    #[test]
+    fn time_format_exports_and_imports() {
+        let res = export_toml("time_format = \"12h\"\n").unwrap();
+        assert!(res.toml.contains("time_format = \"12h\""), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 1, "{:?}", plan.changes);
+        assert_eq!(plan.changes[0].then, "12-hour");
     }
 }

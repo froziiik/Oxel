@@ -432,6 +432,16 @@ pub const CATALOG: &[SettingMeta] = &[
     SettingMeta {
         section: AppSettings::Appearance,
         heading: "Text and spacing",
+        title: "Clock format",
+        help: "Show times with a 24-hour or 12-hour clock.",
+        key: &["time_format"],
+        file_key: "time_format",
+        default_text: "24-hour",
+        is_changed: |s| s.time_format != Settings::default().time_format,
+    },
+    SettingMeta {
+        section: AppSettings::Appearance,
+        heading: "Text and spacing",
         title: "Play animated images",
         help: "Animate GIF and WebP images. When off, only the first frame is shown.",
         key: &["view", "animate_images"],

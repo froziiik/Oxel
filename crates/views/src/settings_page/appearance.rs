@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use gpui_kit::{prelude::*, *};
-use settings::{Dates, Density, Font, Mode, PageWidth, ProfileDefaultTab, ReadmeDisplay, Theme};
+use settings::{Dates, Density, Font, Mode, PageWidth, ProfileDefaultTab, ReadmeDisplay, Theme, TimeFormat};
 use ui::{Accent, ActiveLook, Button, Input, InputEvent, InputState, Octicon, Tooltip, color, fonts, octicon, theme};
 
 use super::{
@@ -29,6 +29,8 @@ const DENSITIES: &[(&str, &str, Density)] =
 const WIDTHS: &[(&str, &str, PageWidth)] =
     &[("Default", "default", PageWidth::Default), ("Wide", "wide", PageWidth::Wide), ("Full", "full", PageWidth::Full)];
 const DATES: &[(&str, &str, Dates)] = &[("Relative", "relative", Dates::Relative), ("Full", "full", Dates::Full)];
+const TIME_FORMATS: &[(&str, &str, TimeFormat)] =
+    &[("24-hour", "24h", TimeFormat::TwentyFour), ("12-hour", "12h", TimeFormat::Twelve)];
 const README_DISPLAYS: &[(&str, &str, ReadmeDisplay)] = &[
     ("Show", "show", ReadmeDisplay::Show),
     ("Collapsed", "collapsed", ReadmeDisplay::Collapsed),
@@ -399,6 +401,14 @@ impl Appearance {
                 segmented(&["dates"], s.dates, DATES, cx),
                 cx,
             ),
+            "time_format" => setting_row(
+                &["time_format"],
+                "Clock format",
+                "Show times with a 24-hour or 12-hour clock.",
+                false,
+                segmented(&["time_format"], s.time_format, TIME_FORMATS, cx),
+                cx,
+            ),
             "view.animate_images" => toggle_row(
                 "Play animated images",
                 "Animate GIF and WebP images. When off, only the first frame is shown.",
@@ -537,6 +547,7 @@ impl Render for Appearance {
             "density",
             "view.width",
             "dates",
+            "time_format",
             "view.animate_images",
         ];
         let sizes =
