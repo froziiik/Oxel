@@ -72,7 +72,7 @@ The template chooser reads up to 16 YAML files of at most 64 KiB each from `.git
 | **Git client** | LFS |
 | **The app** | The rest of GitHub's keyboard shortcuts, finding text on the pages that still lack it, your own themes, several windows, a menu bar item, Spotlight, VoiceOver, updates by themselves on Windows and Linux |
 | **Platforms** | GitHub Enterprise Server and `ghe.com` |
-| **Plugins** | Proposed Rust SDK for optional native GPUI views, layouts, commands, settings and AI agents. No release assigned |
+| **Plugins** | Proposed drop-in `.oxelplugin` files from any developer, with a Rust SDK for native GPUI views, layouts, commands, settings and AI agents. No release assigned |
 
 ## ❌ Not planned
 
