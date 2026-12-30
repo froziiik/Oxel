@@ -1244,8 +1244,35 @@ impl Render for ProfilePage {
                         .into_any_element(),
                 })
         };
+        let shows_list = self.tab != ProfileTab::Packages
+            && !(org && matches!(self.tab, ProfileTab::People | ProfileTab::Teams))
+            && self.projects.is_none()
+            && self.empty_list(cx).is_none();
         let refused_strip = refused::banners(&self.refused_changes(cx), cx)
             .map(|strip| div().flex_none().w(px(whole)).pt(px(16.)).child(strip));
+        let body = div()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(whole))
+                    .h_full()
+                    .flex()
+                    .gap(px(24.))
+                    .when(org && self.tab == ProfileTab::Overview, |d| d.pt(px(20.)))
+                    .when(side && !org, |d| d.child(self.side(&profile, cx)))
+                    .child(main)
+                    .when(side && org, |d| d.child(self.org_side(&profile, cx))),
+            )
+            // The list lives inside the centered column, so the scrollbar needs the full-width
+            // overlay's bounds to sit at the window edge instead of floating over the content.
+            .when(shows_list, |d| {
+                d.child(div().absolute().inset_0().child(Scrollbar::vertical(&self.list).viewport_from_layout()))
+            });
         page.flex()
             .flex_col()
             .items_center()
@@ -1255,18 +1282,62 @@ impl Render for ProfilePage {
                 d.child(head.child(div().w(px(whole)).child(self.org_head(&profile, cx))))
             })
             .children(refused_strip)
-            .child(
-                div()
-                    .w(px(whole))
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .gap(px(24.))
-                    .when(org && self.tab == ProfileTab::Overview, |d| d.pt(px(20.)))
-                    .when(side && !org, |d| d.child(self.side(&profile, cx)))
-                    .child(main)
-                    .when(side && org, |d| d.child(self.org_side(&profile, cx))),
-            )
-            .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.list)))
+            .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use crate::code::testing;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn vertical_scrollbar_sits_at_window_right_edge_outside_centered_column(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        let handle = cx.open_window(size(px(1600.), px(600.)), |window, cx| {
+            ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx)
+        });
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        testing::until(&mut vcx, "profile overview loaded", |cx| {
+            handle
+                .read_with(cx, |page, _| {
+                    page.profile.is_some()
+                        && page.calendar_data.is_some()
+                        && page.months.first().and_then(Option::as_ref).is_some()
+                })
+                .unwrap()
+        });
+        vcx.run_until_parked();
+
+        // Confirm the list viewport ends well inside the 1600px window (centered column).
+        let list_right = handle.read_with(&vcx, |page, _| page.list.viewport_bounds().right()).unwrap();
+        assert!(list_right < px(1500.), "expected centered column inside 1600px window, got {list_right:?}");
+
+        // Scroll slightly so the scrollbar becomes visible (default mode is Scrolling).
+        vcx.simulate_event(ScrollEvent {
+            position: point(list_right - px(100.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+
+        let before = handle.read_with(&vcx, |page, _| page.list.scroll_px_offset_for_scrollbar().y).unwrap();
+        // Click near the bottom of the scrollbar track at the window's right edge (x = 1594),
+        // well past `list_right`. Only a viewport_from_layout scrollbar handles clicks here.
+        let edge = point(px(1594.), px(520.));
+        vcx.simulate_mouse_move(edge, None, Modifiers::none());
+        vcx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+
+        let after = handle.read_with(&vcx, |page, _| page.list.scroll_px_offset_for_scrollbar().y).unwrap();
+        assert!(
+            after < before,
+            "clicking scrollbar at window right edge should scroll list: before={before:?} after={after:?}"
+        );
     }
 }
