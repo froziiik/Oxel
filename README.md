@@ -6,12 +6,11 @@
 
 **A fast, native desktop app for GitHub, with a full git client built in.**
 
-[![CI](https://github.com/froziiik/Oxel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/froziiik/Oxel/actions/workflows/ci.yml)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-[![macOS, Windows and Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-black)](#platforms)
-![Written in Rust](https://img.shields.io/badge/Rust-GPUI-d9512c?logo=rust)
+[![CI](https://img.shields.io/github/actions/workflow/status/froziiik/Oxel/ci.yml?branch=main&event=push&logo=github&label=ci)](https://github.com/froziiik/Oxel/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) [![Release](https://img.shields.io/github/v/release/froziiik/Oxel?include_prereleases&label=release&color=2f81f7)](https://github.com/froziiik/Oxel/releases) [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-2f81f7)](#license) [![Written in Rust with GPUI](https://img.shields.io/badge/Rust-GPUI-d9512c?logo=rust)](https://www.gpui.rs)
 
 [Features](FEATURES.md) · [Platforms](#platforms) · [Build it](#build-it) · [Privacy](#privacy) · [Contributing](#contributing)
+
+[![macOS](https://img.shields.io/badge/macOS-24292f?style=for-the-badge&logo=apple&logoColor=white)](#platforms) [![Windows](https://img.shields.io/badge/Windows-24292f?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoNy41djcuNUgwem04LjUgMEgxNnY3LjVIOC41ek0wIDguNWg3LjVWMTZIMHptOC41IDBIMTZWMTZIOC41eiIvPjwvc3ZnPg%3D%3D)](#platforms) [![Linux](https://img.shields.io/badge/Linux-24292f?style=for-the-badge&logo=linux&logoColor=white)](#platforms)
 
 </div>
 
