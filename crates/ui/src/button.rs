@@ -180,8 +180,8 @@ impl ButtonVariants for Button {
 
 impl DropdownMenu for Button {}
 
-impl RenderOnce for Button {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Button {
+    fn into_kit(self, cx: &App) -> kit::Button {
         // An icon with a caret beside it isn't a square either.
         let words = self.label.is_some() || !self.children.is_empty() || self.caret && self.icon.is_some();
         let bare = self.variant.is_link() || self.variant.is_text();
@@ -200,6 +200,9 @@ impl RenderOnce for Button {
             .with_size(text)
             .loading(self.loading && !overlay)
             .disabled(self.disabled || overlay);
+        if !self.disabled && !self.loading && kit.style().mouse_cursor.is_none() {
+            kit = kit.cursor_pointer();
+        }
         if !bare {
             let height = rems(height / 16.);
             // What the caller has set stays.
@@ -246,6 +249,12 @@ impl RenderOnce for Button {
     }
 }
 
+impl RenderOnce for Button {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_kit(cx)
+    }
+}
+
 /// The smaller size of a field or a spinner, next to small buttons.
 pub trait Small {
     fn small(self) -> Self;
@@ -266,5 +275,38 @@ impl Small for crate::Switch {
 impl Small for crate::Spinner {
     fn small(self) -> Self {
         self.with_size(Size::Small)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn interactive_buttons_use_pointer_cursor_and_disabled_or_loading_do_not(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::Look::default(), WindowAppearance::Light, cx);
+            assert_eq!(
+                Button::new("account").ghost().into_kit(cx).style().mouse_cursor,
+                Some(CursorStyle::PointingHand)
+            );
+            assert_eq!(
+                Button::new("save").label("Save").into_kit(cx).style().mouse_cursor,
+                Some(CursorStyle::PointingHand)
+            );
+            assert_eq!(Button::new("off").disabled(true).into_kit(cx).style().mouse_cursor, None);
+            assert_eq!(Button::new("busy").label("Save").loading(true).into_kit(cx).style().mouse_cursor, None);
+            assert_eq!(
+                Button::new("busy-icon").icon(crate::Octicon::Sync).loading(true).into_kit(cx).style().mouse_cursor,
+                None
+            );
+            assert_eq!(
+                Button::new("custom").cursor_default().into_kit(cx).style().mouse_cursor,
+                Some(CursorStyle::Arrow)
+            );
+        });
     }
 }

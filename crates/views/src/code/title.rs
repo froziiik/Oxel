@@ -17,7 +17,8 @@ use ui::{
 use super::format_count;
 use crate::{
     How, PageAction, Route,
-    bits::{counter, heading, hstack, leads_to, page_row, tag},
+    bits::{counter, has_profile, heading, hstack, leads_to, page_row, tag},
+    cards::{self, Subject},
     hub, picture,
     repos::{fork, git_address},
 };
@@ -300,7 +301,16 @@ pub fn repo_title(account: u64, repo: &str, star_focus: Option<&FocusHandle>, cx
         })
         .child(star)
         .child(crate::profile::repo_star_menu(account, repo, starred, cx));
-    row.child(picture(account, &head.owner.avatar_url, 24., 6., cx))
+    let owner = repo.split('/').next().unwrap_or_default();
+    let owner_pic = picture(account, &head.owner.avatar_url, 24., 6., cx);
+    let owner_avatar = if has_profile(owner) {
+        let link = div().id("repo-owner-avatar").aria_label(owner.to_owned()).flex_none();
+        let link = leads_to(link, account, Route::profile(owner)).child(owner_pic);
+        cards::pointed(link, account, Subject::Person { login: owner.to_owned() }).into_any_element()
+    } else {
+        owner_pic
+    };
+    row.child(owner_avatar)
         .child(title)
         .child(tag(kind, tint.0, tint.1))
         .children(parent)
