@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-rc.5
+
+The fifth preview expands Settings across the app, rebuilds the account menu and profile activity overview to match github.com, and speeds up scrolling and page reloads.
+
+- **Settings** — Choose page width (default, wide or full), 24-hour or 12-hour clock format, whether animated GIF and WebP images play or freeze, whether link destinations appear on hover, whether visible lists preload in the background, and which hover card kinds appear. Control Home page sections, profile README/graph/overview visibility and default tab, repository README and default file tree visibility, file line wrapping, default pull request tab, and diff file tree, check annotations and generated-file collapsing. The header now stays visible by default.
+- **Account menu and profiles** — Rebuilt the header account menu like github.com with **About Oxel**, laid out the profile activity overview with organizations contributed to, and rendered contribution activity line by line so busy months scroll smoothly.
+- **Performance and rendering** — Spliced list updates across pages to preserve scroll position, virtualized Tags, made Code and Releases reloads incremental and asynchronous, moved thread assignee loading off the UI thread, fixed GitHub stats panels and animated SVGs, and refreshed updated proxied Camo badges.
+- **Fixes** — Added pointer cursors on interactive controls, fixed hover highlights and hover-revealed controls, improved horizontal scrolling axis locking and swipe guards, pinned overlay scrollbars on profiles and project tables, linked repository sidebar stats and external Git submodules, and fixed commit diff card border alignment.
+
+Compare your download with SHA256SUMS. Report problems with your system, Oxel version and reproduction steps, omitting private details.
+
 ## 0.1.0-rc.4
 
 The fourth preview adds an activity breakdown to profiles and native controls for YAML issue forms. Filter contributions by organization, follow repository links, or hide the overview in Contribution settings. Required answers are checked before sending and saved with drafts.

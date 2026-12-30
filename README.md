@@ -37,7 +37,7 @@ cache on your computer, so they open at once and stay readable offline. It's wri
 
 ## Platforms
 
-**[0.1.0-rc.4](https://github.com/froziiik/Oxel/releases/tag/v0.1.0-rc.4)** is the fourth preview for macOS, Windows and Linux. All builds are under [Releases](https://github.com/froziiik/Oxel/releases). Compare the SHA-256 of your file with its entry in `SHA256SUMS`.
+**[0.1.0-rc.5](https://github.com/froziiik/Oxel/releases/tag/v0.1.0-rc.5)** is the fifth preview for macOS, Windows and Linux. All builds are under [Releases](https://github.com/froziiik/Oxel/releases). Compare the SHA-256 of your file with its entry in `SHA256SUMS`.
 
 | System | Package | Preview limitations |
 |---|---|---|
