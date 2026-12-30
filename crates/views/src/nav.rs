@@ -37,6 +37,7 @@ impl Item {
                 .aria_label(label)
                 .aria_selected(active)
                 .relative()
+                .flex_none()
                 .h_full()
                 .flex()
                 .items_center()
@@ -150,7 +151,17 @@ pub fn page_nav(place: &Place, cx: &App) -> Option<AnyElement> {
         (_, Some((repo, section))) => repo_items(place.account, &repo, section, cx),
         _ => return None,
     };
-    let row = hstack(8.).id("page-nav").role(Role::TabList).h(px(44.)).flex_none().px(px(16.));
+    let row = ui::guards_horizontal_scroll(
+        hstack(8.)
+            .id("page-nav")
+            .role(Role::TabList)
+            .w_full()
+            .h(px(44.))
+            .flex_none()
+            .px(px(16.))
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis(),
+    );
     Some(row.children(items.into_iter().map(|i| i.draw(place.account, cx))).into_any_element())
 }
 

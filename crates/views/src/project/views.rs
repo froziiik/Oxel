@@ -522,7 +522,12 @@ impl ProjectPage {
             )
         });
         ui::guards_horizontal_scroll(
-            hstack(2.).id("project-view-tabs").role(Role::TabList).w_full().overflow_x_scroll(),
+            hstack(2.)
+                .id("project-view-tabs")
+                .role(Role::TabList)
+                .w_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis(),
         )
         .track_scroll(&self.tab_scroll)
         .px(gutter(window))

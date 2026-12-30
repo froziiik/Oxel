@@ -883,7 +883,7 @@ impl<'a> Draw<'a> {
                 div().flex().when(y > 0 && y % 2 == 0, |d| d.bg(color(p.bg_muted))).children(cells)
             })
             .collect();
-        ui::guards_horizontal_scroll(div().id(("table", id)).w_full().overflow_x_scroll())
+        ui::guards_horizontal_scroll(div().id(("table", id)).w_full().overflow_x_scroll().restrict_scroll_to_axis())
             .child(div().w(px(total + 1.)).border_t_1().border_l_1().border_color(border).children(rows))
             .into_any_element()
     }
@@ -995,10 +995,12 @@ impl<'a> Draw<'a> {
         let code = |d: Stateful<Div>| {
             ui::guards_horizontal_scroll(
                 d.w_full()
+                    .flex()
                     .p(px(16.))
                     .rounded(px(6.))
                     .bg(color(p.bg_muted))
                     .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
                     .font_family(look.code_font.clone())
                     .font_features(look.code_features())
                     .text_size(code_size)
@@ -1024,7 +1026,15 @@ impl<'a> Draw<'a> {
             Block::Code { text, .. } => {
                 let id = self.id();
                 let spans: Vec<_> = text.iter().collect();
-                code(div().id(("code", id))).child(self.text(&spans, true, cx)).into_any_element()
+                code(div().id(("code", id)))
+                    .child(
+                        div()
+                            .debug_selector(|| "code-block-inner".into())
+                            .flex_none()
+                            .min_w_full()
+                            .child(self.text(&spans, true, cx)),
+                    )
+                    .into_any_element()
             }
             Block::Suggestion { removed, added } => {
                 let id = self.id();
@@ -1060,6 +1070,7 @@ impl<'a> Draw<'a> {
                                 .w_full()
                                 .flex()
                                 .overflow_x_scroll()
+                                .restrict_scroll_to_axis()
                                 .font_family(look.code_font.clone())
                                 .font_features(look.code_features())
                                 .text_size(code_size)
@@ -1267,5 +1278,61 @@ mod tests {
             assert_eq!(shown(&draw().text(&spans, false, cx)), expected);
             assert_eq!(shown(&draw().text(&spans, true, cx)), [pair("T-5", "https://c.d")], "in a block of code");
         });
+    }
+
+    struct CodeBlockView {
+        block: Block,
+    }
+
+    impl Render for CodeBlockView {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let folds = HashSet::new();
+            let mut draw = Draw::new(1, 1, &folds, Rc::new(|_, _, _| {}), 300.);
+            div().size_full().child(draw.block(&self.block, Some(window), cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn code_blocks_scroll_horizontally_and_ignore_vertical_wheel(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        crate::code::testing::install(dir.path(), cx);
+        let long_line = "let value = ".to_string() + &"x".repeat(200) + ";";
+        let html = format!("<pre><code>{long_line}</code></pre>");
+        let block = render::html::parse(&html).into_iter().next().unwrap();
+        let handle = cx.open_window(size(px(300.), px(200.)), |_, _| CodeBlockView { block });
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.run_until_parked();
+
+        let initial = vcx.debug_bounds("code-block-inner").unwrap();
+        assert!(initial.size.width > px(300.), "code line must exceed container width: {:?}", initial.size.width);
+
+        // Vertical scroll must NOT move the code block sideways.
+        vcx.simulate_event(ScrollEvent {
+            position: point(px(150.), px(24.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+        let after_vertical = vcx.debug_bounds("code-block-inner").unwrap();
+        assert_eq!(after_vertical.origin.x, initial.origin.x, "vertical scroll hijacked horizontal offset");
+
+        // Horizontal scroll MUST shift the inner content left and guard window swipe.
+        vcx.simulate_event(ScrollEvent {
+            position: point(px(150.), px(24.)),
+            delta: ScrollDelta::Pixels(point(px(-60.), px(0.))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+        let after_horizontal = vcx.debug_bounds("code-block-inner").unwrap();
+        assert!(
+            after_horizontal.origin.x < initial.origin.x,
+            "horizontal scroll did not move code block: before={:?} after={:?}",
+            initial.origin.x,
+            after_horizontal.origin.x
+        );
+        let guarded = vcx.update(|window, cx| ui::take_horizontal_scroll(window, cx));
+        assert!(guarded, "horizontal scroll over code block must guard window swipe");
     }
 }

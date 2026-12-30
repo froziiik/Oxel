@@ -262,7 +262,7 @@ impl Render for PictureView {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(
+                .child(ui::guards_horizontal_scroll(
                     div()
                         .id("picture-scroll")
                         .size_full()
@@ -271,7 +271,7 @@ impl Render for PictureView {
                         .track_scroll(&self.scroll)
                         .p(px(ROOM))
                         .child(picture),
-                )
+                ))
                 .child(Scrollbar::vertical(&self.scroll))
                 .child(Scrollbar::horizontal(&self.scroll)),
         )

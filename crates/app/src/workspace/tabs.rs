@@ -481,7 +481,8 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(2.))
-                            .overflow_x_scroll(),
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis(),
                     )
                     .track_scroll(&self.strip)
                     .children(tabs),

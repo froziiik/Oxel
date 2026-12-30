@@ -298,13 +298,16 @@ impl Render for TableView {
         .size_full();
         let table = self.table.clone().unwrap_or_default();
         div().size_full().flex().flex_col().child(bar).child(self.head(&table, window, cx)).child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(rows)
-                .child(Scrollbar::vertical(&self.scroll))
-                .child(Scrollbar::horizontal(&self.scroll)),
+            ui::guards_horizontal_scroll(
+                div()
+                    .id("table-scroll")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows)
+                    .child(Scrollbar::vertical(&self.scroll))
+                    .child(Scrollbar::horizontal(&self.scroll)),
+            ),
         )
     }
 }
