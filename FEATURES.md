@@ -24,7 +24,7 @@ This list describes [Oxel](README.md) on macOS. The [Windows and Linux builds](R
 | **Repositories** | Creating, from a template too, forking, syncing a fork, importing, publishing a local folder |
 | **Search** | Searching repositories, people, commits, topics and discussions with counts by kind, sidebar filters, qualifier and recent-search completions, search syntax help, sorting, starring and following from results, and links to code, issue and pull request searches |
 | **Explore** | Explore page with new and popular repositories this week, topics of your stars, and featured topics; topic pages with related topics, sorting and repository lists; new and popular repositories filtered by language and time window |
-| **Home** | Top repositories, review queue, pull requests and assigned issues, recent items, and the activity feed (grouped stars, releases, repositories and work with filters and repository cards) |
+| **Home** | Top repositories, review queue, pull requests and assigned issues, recent items, and the activity feed (grouped stars, releases, repositories and work with filters and repository cards), with settings to show or hide the sidebar, feed and recent box |
 | **Repository shortcuts** | Copy the repository or branch name. Right-click Copy path for just the filename or a commit SHA for its short form. Compare a selected branch with the default branch or return to it directly |
 | **Code** | Repository page, files, README, highlighting, CSV and TSV tables, Jupyter notebooks, Mermaid diagrams, GeoJSON and TopoJSON maps, three views of STL and Wavefront OBJ models, PDF with search (Mac), SQLite tables, fonts, HEIC and AVIF pictures (Mac), video and sound (Mac), local video thumbnails with FFmpeg (Windows and Linux), Quick Look for Office and other files (Mac), files up to 100 MB, folding and the field's path in JSON, YAML, TOML and XML, rendered AsciiDoc/reStructuredText/Org, images with zoom and backgrounds, symbols of a file, definitions and uses of a name (by name, in clones on this Mac), zip and tar listings, Git LFS files from a clone, hex view of binary files, blame, history, commits, branches, tags (creating and deleting), compare, code search, wrapping and very long lines, jumping to a line, documents and license summary, contributors, submodules and links, ignored revisions in blame, checks and signatures beside commits, making, renaming, deleting and restoring branches, editing About, citing, downloading files and zips, stargazers and watchers, comments on commits and their lines, activity with restoring of lost commits, deployments, instant search in your clones on any branch |
 | **Releases** | Reading, writing, editing, publishing, deleting, generating notes, uploading and downloading files with checksum verification, verifying with `gh`, comparing releases, reactions |
@@ -72,6 +72,7 @@ The template chooser reads up to 16 YAML files of at most 64 KiB each from `.git
 | **Git client** | LFS |
 | **The app** | The rest of GitHub's keyboard shortcuts, finding text on the pages that still lack it, your own themes, several windows, a menu bar item, Spotlight, VoiceOver, updates by themselves on Windows and Linux |
 | **Platforms** | GitHub Enterprise Server and `ghe.com` |
+| **Plugins** | Proposed Rust SDK for optional native GPUI views, layouts, commands, settings and AI agents. No release assigned |
 
 ## ❌ Not planned
 
@@ -88,7 +89,7 @@ The template chooser reads up to 16 YAML files of at most 64 KiB each from `.git
 | Creating project workflows, showing github.com's saved project charts | No API. Oxel will draw its own charts |
 | Classroom, GitHub Models, migrations, managing GitHub Apps, private registries, Copilot seats, administering an enterprise | Rarely needed in a desktop app |
 
-If GitHub adds an API for one of these, it can move up. Oxel itself won't get a webview or a plugin system.
+If GitHub adds an API for one of these, it can move up. Oxel's interface stays native, with no webview.
 
 ## RC4 additions
 

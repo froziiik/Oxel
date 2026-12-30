@@ -355,6 +355,36 @@ impl General {
         )
     }
 
+    fn home_row(&self, file_key: &str, home: &settings::Home, cx: &App) -> Option<Div> {
+        Some(match file_key {
+            "home.show_sidebar" => toggle_row(
+                "Show top repositories sidebar",
+                "Show the list of your top repositories beside the Home page.",
+                &["home", "show_sidebar"],
+                home.show_sidebar,
+                false,
+                cx,
+            ),
+            "home.show_feed" => toggle_row(
+                "Show activity feed",
+                "Show the GitHub activity feed on the Home page.",
+                &["home", "show_feed"],
+                home.show_feed,
+                false,
+                cx,
+            ),
+            "home.show_recent" => toggle_row(
+                "Show recent items",
+                "Show the Recent box on the Home page.",
+                &["home", "show_recent"],
+                home.show_recent,
+                false,
+                cx,
+            ),
+            _ => return None,
+        })
+    }
+
     fn offline_row(&self, ask: settings::Hold, cx: &App) -> Div {
         use settings::Hold;
         setting_row(
@@ -419,6 +449,7 @@ impl General {
             "code.wrap_lines" => self.code_wrap_lines_row(s.code.wrap_lines, cx),
             "code.file_tree" => self.code_file_tree_row(s.code.file_tree, cx),
             "code.readme" => self.code_readme_row(s.code.readme, cx),
+            key if key.starts_with("home.") => return self.home_row(key, &s.home, cx),
             "offline.ask" => self.offline_row(s.offline.ask, cx),
             "updates.check" => self.updates_row(s.updates.check, cx),
             _ => return None,
@@ -576,6 +607,8 @@ impl Render for General {
             .child(self.code_wrap_lines_row(s.code.wrap_lines, cx))
             .child(self.code_file_tree_row(s.code.file_tree, cx))
             .child(self.code_readme_row(s.code.readme, cx));
+        let home_keys = ["home.show_sidebar", "home.show_feed", "home.show_recent"];
+        let home = group("Home", cx).children(home_keys.into_iter().filter_map(|k| self.home_row(k, &s.home, cx)));
         let groups = [
             group("Tabs", cx)
                 .children(tabs)
@@ -589,6 +622,7 @@ impl Render for General {
             cards,
             scrolling,
             code,
+            home,
             group("History", cx).child(self.history_row(s.history.record, cx)),
             offline,
             self.updates(s.updates.check, cx),

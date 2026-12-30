@@ -30,6 +30,9 @@ pub const EXPORTABLE: &[&[&str]] = &[
     &["code", "wrap_lines"],
     &["code", "file_tree"],
     &["code", "readme"],
+    &["home", "show_sidebar"],
+    &["home", "show_feed"],
+    &["home", "show_recent"],
     &["merge", "method"],
     &["tabs", "restore"],
     &["tabs", "first"],
@@ -343,6 +346,9 @@ fn display_value(norm_path: &[String], s: &Settings) -> String {
         "code.wrap_lines" => bool_word(s.code.wrap_lines),
         "code.file_tree" => bool_word(s.code.file_tree),
         "code.readme" => format!("{:?}", s.code.readme),
+        "home.show_sidebar" => bool_word(s.home.show_sidebar),
+        "home.show_feed" => bool_word(s.home.show_feed),
+        "home.show_recent" => bool_word(s.home.show_recent),
         "merge.method" => format!("{:?}", s.merge.method),
         "tabs.restore" => format!("{:?}", s.tabs.restore),
         "tabs.first" => s.tabs.first.id().to_string(),
@@ -792,6 +798,14 @@ message_command = "evil-array"
         assert!(res.toml.contains("wrap_lines = true"), "{}", res.toml);
         assert!(res.toml.contains("file_tree = true"), "{}", res.toml);
         assert!(res.toml.contains("readme = \"collapsed\""), "{}", res.toml);
+        let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
+        assert_eq!(plan.changes.len(), 3, "{:?}", plan.changes);
+    }
+
+    #[test]
+    fn home_section_settings_export_and_import() {
+        let res = export_toml("[home]\nshow_sidebar = false\nshow_feed = false\nshow_recent = false\n").unwrap();
+        assert!(res.toml.contains("show_feed = false"), "{}", res.toml);
         let plan = plan_import(res.toml.as_bytes(), &Settings::default(), |_| true, |_| true).unwrap();
         assert_eq!(plan.changes.len(), 3, "{:?}", plan.changes);
     }

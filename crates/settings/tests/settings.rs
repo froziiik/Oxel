@@ -1284,3 +1284,15 @@ fn pulls_default_tab_parses_conversation_and_files() {
     assert_eq!(problems.len(), 1);
     assert_eq!(s.pulls.default_tab, PullDefaultTab::Conversation);
 }
+
+#[test]
+fn home_sections_default_on_and_validate() {
+    let def = Settings::parse("").0.home;
+    assert!(def.show_sidebar && def.show_feed && def.show_recent);
+    let (s, problems) = Settings::parse("[home]\nshow_sidebar = false\nshow_feed = false\nshow_recent = false");
+    assert!(problems.is_empty());
+    assert!(!s.home.show_sidebar && !s.home.show_feed && !s.home.show_recent);
+    let (s, problems) = Settings::parse("[home]\nshow_feed = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.home.show_feed);
+}

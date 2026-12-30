@@ -36,6 +36,10 @@ pub const TEMPLATE: &str = "\
 # wrap_lines = false # wrap long lines in file views by default
 # file_tree = false # open the file tree sidebar by default when viewing a file
 # readme = \"show\" # \"show\", \"collapsed\" or \"hide\" for repository READMEs
+# [home]
+# show_sidebar = true # show the Top repositories sidebar on Home
+# show_feed = true # show the activity feed on Home
+# show_recent = true # show the Recent items box on Home
 # [merge]
 # method = \"last\" # last, merge, squash or rebase
 # [tabs]
@@ -213,7 +217,8 @@ pub enum TimeFormat {
 }
 cfg_struct! {
     #[derive(Default, Eq)] SavedSearch { query: String, icon: String, color: String, alert: bool }
-    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, code: Code, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, pulls: Pulls, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, time_format: TimeFormat, theme: Theme, profile: Profile, code: Code, home: Home, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, pulls: Pulls, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
+    #[derive(Eq)] Home { show_sidebar: bool, show_feed: bool, show_recent: bool }
     #[derive(Default, Eq)] Pulls { default_tab: PullDefaultTab }
     #[derive(Default, Eq)] Code { wrap_lines: bool, file_tree: bool, readme: ReadmeDisplay }
     #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
@@ -241,6 +246,7 @@ cfg_struct! {
 defaults!(
     Theme => Self { mode: Mode::System, light: "light".into(), dark: "dark".into(), accent: "default".into(), accent_links: false, graph: Graph::Github },
     Profile => Self { readme: ReadmeDisplay::Show, show_graph: true, show_overview: true, default_tab: ProfileDefaultTab::Overview },
+    Home => Self { show_sidebar: true, show_feed: true, show_recent: true },
     Diff => Self { view: DiffView::Unified, tab_width: 4, hide_whitespace: false, context: 3, file_tree: true, check_marks: true, collapse_generated: true },
     Tabs => Self { restore: Restore::All, first: Start::Inbox, first_opens: FirstOpens::Here, swipe: true, double_click_pin: true, thread_title: ThreadTitle::Title, new: Start::Home },
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
@@ -447,6 +453,10 @@ impl Settings {
                     "wrap_lines" => c.bool(&mut s.code.wrap_lines, "code.wrap_lines", v, sp),
                     "file_tree" => c.bool(&mut s.code.file_tree, "code.file_tree", v, sp),
                     "readme" => c.en(&mut s.code.readme, "code.readme", v, sp, "\"show\", \"collapsed\" or \"hide\"", README_DISPLAYS)),
+                "home" => walk!(c, "home", item, sp, |c, k, v, sp|
+                    "show_sidebar" => c.bool(&mut s.home.show_sidebar, "home.show_sidebar", v, sp),
+                    "show_feed" => c.bool(&mut s.home.show_feed, "home.show_feed", v, sp),
+                    "show_recent" => c.bool(&mut s.home.show_recent, "home.show_recent", v, sp)),
                 "merge" => walk!(c,"merge",item,sp,|c,k,v,sp|
                     "method" => c.en(&mut s.merge.method,"merge.method",v,sp,"last, merge, squash or rebase",&[("last",MergeMethod::Last),("merge",MergeMethod::Merge),("rebase",MergeMethod::Rebase),("squash",MergeMethod::Squash)])),
                 "diff" => walk!(c, "diff", item, sp, |c, k, v, sp|
