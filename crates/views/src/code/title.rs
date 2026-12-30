@@ -192,9 +192,14 @@ pub fn repo_title(account: u64, repo: &str, star_focus: Option<&FocusHandle>, cx
     let head = hub(cx).read(cx).repo_head(account, repo);
     let full = repo.to_owned();
     let copy_name = full.clone();
-    let title = heading(String::new())
+    // Not `heading`, which would put a line of its own text above the name.
+    let title = div()
         .flex_initial()
         .min_w_0()
+        .text_size(px(20.))
+        .line_height(px(32.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .debug_selector(|| "repository-name".into())
         .id("repository-name")
         .aria_label(repo.to_owned())
         .role(Role::Heading)
@@ -325,4 +330,33 @@ pub fn releases_or_tags(account: u64, repo: &str, tags: bool, new: Option<Button
     let row = hstack(4.).child(releases).child(one("tags", Octicon::Tag, "Tags", tags, Route::Tags(repo.into())));
     let row = row.child(div().flex_1()).children(new);
     page_row(window, row).flex_none().pt(px(16.)).pb(px(8.))
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use crate::code::testing;
+
+    use super::*;
+
+    struct Head;
+
+    impl Render for Head {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            repo_title(1, "acme/rocket", None, cx).debug_selector(|| "repository-head".into())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_name_is_one_line_in_the_middle_of_its_row(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let _github = testing::demo(dir.path(), cx);
+        let (_, vcx) = cx.add_window_view(|_, _| Head);
+        vcx.run_until_parked();
+        let row = vcx.debug_bounds("repository-head").unwrap();
+        let name = vcx.debug_bounds("repository-name").unwrap();
+        assert_eq!(name.size.height, px(32.));
+        assert!((name.center().y - row.center().y).abs() <= px(1.));
+    }
 }
