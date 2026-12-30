@@ -93,20 +93,27 @@ mod tests {
         testing::until(cx, "demo ready", |_| !github.requests().is_empty());
         github.clear_requests();
 
-        let route = Route::Issue { repo: "acme/rocket".into(), number: 1 };
-        let key = sync::wants::issue("acme/rocket", 1).key();
+        // Use an issue number absent from the demo inbox so background inbox sync never requests it.
+        let route = Route::Issue { repo: "acme/rocket".into(), number: 99_999 };
+        let key = sync::wants::issue("acme/rocket", 99_999).key();
+        let asked_issue = || {
+            github
+                .requests()
+                .iter()
+                .any(|r| r.path.contains("/issues/99999") || (r.path == "/graphql" && r.body.contains("99999")))
+        };
         cx.update(|cx| {
             hub(cx).clone().update(cx, |h, cx| h.set(&["view", "preload_lists"], false, cx));
             fetch(1, std::slice::from_ref(&route), cx);
         });
         cx.run_until_parked();
         assert!(!cx.read(|cx| hub(cx).read(cx).engine.page_state(1, &key).loading));
-        assert!(github.requests().is_empty(), "expected no prefetch when view.preload_lists = false");
+        assert!(!asked_issue(), "expected no issue prefetch when view.preload_lists = false");
 
         cx.update(|cx| {
             hub(cx).clone().update(cx, |h, cx| h.set(&["view", "preload_lists"], true, cx));
             fetch(1, std::slice::from_ref(&route), cx);
         });
-        testing::until(cx, "prefetch ran once re-enabled", |_| !github.requests().is_empty());
+        testing::until(cx, "issue prefetch ran once re-enabled", |_| asked_issue());
     }
 }
