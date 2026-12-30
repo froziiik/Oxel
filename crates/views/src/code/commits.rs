@@ -43,7 +43,7 @@ enum Whose {
     Text,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum CommitRow {
     Day(String),
     Item(usize),
@@ -250,8 +250,15 @@ impl CommitsPage {
         if !self.commits.is_empty() && (self.page > 1 || self.older) {
             rows.push(CommitRow::Pager);
         }
-        self.list.reset(rows.len());
-        self.rows = rows;
+        if rows != self.rows {
+            let same = self.rows.iter().zip(&rows).take_while(|(a, b)| a == b).count();
+            let max_tail = self.rows.len().min(rows.len()) - same;
+            let tail = self.rows.iter().rev().zip(rows.iter().rev()).take(max_tail).take_while(|(a, b)| a == b).count();
+            let old_len = self.rows.len();
+            let new_len = rows.len();
+            self.rows = rows;
+            self.list.splice(same..old_len - tail, new_len - same - tail);
+        }
     }
 
     #[cfg(test)]

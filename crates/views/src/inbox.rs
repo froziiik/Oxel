@@ -280,6 +280,7 @@ fn heading_height(first: bool) -> f32 {
     if first { 42. } else { 54. }
 }
 
+#[derive(PartialEq, Eq)]
 enum Row {
     Heading(SharedString),
     /// Index into `entries`.
@@ -481,10 +482,16 @@ impl InboxView {
             }
             rows.push(Row::Thread(i));
         }
-        let at = self.list.logical_scroll_top();
-        self.list.reset(rows.len() + usize::from(self.has_list_head));
-        self.list.scroll_to(at);
-        self.rows = Rc::new(rows);
+        let head = usize::from(self.has_list_head);
+        if *self.rows != rows {
+            let same = self.rows.iter().zip(&rows).take_while(|(a, b)| a == b).count();
+            let max_tail = self.rows.len().min(rows.len()) - same;
+            let tail = self.rows.iter().rev().zip(rows.iter().rev()).take(max_tail).take_while(|(a, b)| a == b).count();
+            let old_len = self.rows.len();
+            let new_len = rows.len();
+            self.rows = Rc::new(rows);
+            self.list.splice(head + same..head + old_len - tail, new_len - same - tail);
+        }
         let entries = &self.entries;
         self.checked.retain(|id| entries.iter().any(|e| e.thread.account == id.0 && e.thread.id == id.1));
         cx.notify();

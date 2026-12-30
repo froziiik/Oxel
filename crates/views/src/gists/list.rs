@@ -135,15 +135,19 @@ impl GistsPage {
             self.words.read(cx).value().to_lowercase().split_whitespace().map(String::from).collect();
         let shown: Vec<usize> =
             (0..self.gists.len()).filter(|&i| self.gists[i].matches(&words, self.language.as_deref())).collect();
-        if shown.len() == self.shown.len() {
-            self.list.remeasure();
-        } else {
-            self.list.reset(shown.len());
+        if shown != self.shown {
+            let same = self.shown.iter().zip(&shown).take_while(|(a, b)| a == b).count();
+            let max_tail = self.shown.len().min(shown.len()) - same;
+            let tail =
+                self.shown.iter().rev().zip(shown.iter().rev()).take(max_tail).take_while(|(a, b)| a == b).count();
+            let old_len = self.shown.len();
+            let new_len = shown.len();
+            self.shown = shown;
+            self.list.splice(same..old_len - tail, new_len - same - tail);
         }
-        if !shown.iter().any(|&i| self.selected.as_ref() == Some(&self.gists[i].id)) {
+        if !self.shown.iter().any(|&i| self.selected.as_ref() == Some(&self.gists[i].id)) {
             self.selected = None;
         }
-        self.shown = shown;
     }
 
     /// Lists don't have what is in the files, so each gist that comes into sight is asked for.
