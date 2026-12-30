@@ -2206,6 +2206,7 @@ impl Render for CodePage {
             }))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| {
                 this.ask(0, cx);
+                hub(cx).read(cx).engine.refresh_images(this.account);
                 if this.comparison_key.is_some()
                     && let Some(info) = &this.repo_info
                 {

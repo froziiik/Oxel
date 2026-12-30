@@ -762,6 +762,17 @@ impl Workspace {
                 cx.notify();
             }
             Change::Image(url) => {
+                let paths: Vec<_> = {
+                    let hub = views::hub(cx).read(cx);
+                    hub.accounts.iter().filter_map(|a| hub.engine.known_image(a.id, url)).collect()
+                };
+                if !paths.is_empty() {
+                    this.images.update(cx, |images, cx| {
+                        for path in paths {
+                            images.forget(path, window, cx);
+                        }
+                    });
+                }
                 // Workspace chrome only renders the signed-in accounts' avatars.
                 let base = url.split('?').next().unwrap_or(url);
                 let is_account_avatar = views::hub(cx).read(cx).accounts.iter().any(|a| {

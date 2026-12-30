@@ -5,6 +5,7 @@ mod animation;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    path::Path,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -30,6 +31,15 @@ const MAX_ITEMS: usize = 512;
 impl RecentImages {
     pub fn new(limit: usize) -> Self {
         Self { limit, items: HashMap::new(), dirty: Rc::new(Cell::new(false)) }
+    }
+
+    /// Drops a cached decoded image so the next render reloads it from disk.
+    pub fn forget(&mut self, path: Arc<Path>, window: &mut Window, cx: &mut App) {
+        if let Some((item, _)) = self.items.remove(&Resource::Path(path))
+            && let Some(Ok(image)) = item.get()
+        {
+            cx.drop_image(image, Some(window));
+        }
     }
 
     fn make_room(&mut self, window: &mut Window, cx: &mut App) {

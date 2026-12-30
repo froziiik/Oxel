@@ -1148,6 +1148,7 @@ impl Render for ProfilePage {
             .bg(color(p.bg_default))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| {
                 this.ask(0, cx);
+                hub(cx).read(cx).engine.refresh_images(this.account);
                 if let Some(people) = &this.org_people {
                     people.read(cx).refresh(0, cx);
                 }
