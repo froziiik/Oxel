@@ -1233,8 +1233,12 @@ impl Render for ProfilePage {
         let Some(profile) = self.profile.clone() else {
             return page.flex().flex_col().child(self.nothing_yet(cx));
         };
-        // The same sizes as github.com: at most 1280 wide, with a column on one side.
-        let whole = (f32::from(window.viewport_size().width) - 64.).clamp(320., 1216.);
+        // The same sizes as github.com by default, or wider when configured in settings.
+        let avail = (f32::from(window.viewport_size().width) - 64.).max(320.);
+        let whole = match crate::bits::page_max_width_for(hub(cx).read(cx).settings.view.width) {
+            Some(max) => avail.min(max),
+            None => avail,
+        };
         let org = profile.is_org();
         let side = if org { self.tab == ProfileTab::Overview && whole > 900. } else { whole > 640. };
         let width = if side { whole - SIDE - 24. } else { whole };

@@ -402,6 +402,16 @@ pub const CATALOG: &[SettingMeta] = &[
     SettingMeta {
         section: AppSettings::Appearance,
         heading: "Text and spacing",
+        title: "Page width",
+        help: "Maximum width of page content on wide displays.",
+        key: &["view", "width"],
+        file_key: "view.width",
+        default_text: "Default",
+        is_changed: |s| s.view.width != Settings::default().view.width,
+    },
+    SettingMeta {
+        section: AppSettings::Appearance,
+        heading: "Text and spacing",
         title: "Dates",
         help: "Show \"3 days ago\" or the full local date and time.",
         key: &["dates"],

@@ -1150,3 +1150,18 @@ fn hover_card_kinds_default_on_and_validate() {
     assert_eq!(problems.len(), 1);
     assert!(s.cards.people);
 }
+
+#[test]
+fn view_width_parses_default_wide_and_full() {
+    use settings::PageWidth;
+    assert_eq!(Settings::parse("").0.view.width, PageWidth::Default);
+    let (s, problems) = Settings::parse("[view]\nwidth = 'wide'");
+    assert!(problems.is_empty());
+    assert_eq!(s.view.width, PageWidth::Wide);
+    let (s, problems) = Settings::parse("[view]\nwidth = 'full'");
+    assert!(problems.is_empty());
+    assert_eq!(s.view.width, PageWidth::Full);
+    let (s, problems) = Settings::parse("[view]\nwidth = 'narrow'");
+    assert_eq!(problems.len(), 1);
+    assert_eq!(s.view.width, PageWidth::Default);
+}

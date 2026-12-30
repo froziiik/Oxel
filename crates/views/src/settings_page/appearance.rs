@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use gpui_kit::{prelude::*, *};
-use settings::{Dates, Density, Font, Mode, ProfileDefaultTab, ReadmeDisplay, Theme};
+use settings::{Dates, Density, Font, Mode, PageWidth, ProfileDefaultTab, ReadmeDisplay, Theme};
 use ui::{Accent, ActiveLook, Button, Input, InputEvent, InputState, Octicon, Tooltip, color, fonts, octicon, theme};
 
 use super::{
@@ -26,6 +26,8 @@ const MODES: &[(&str, &str, Mode)] =
     &[("System", "system", Mode::System), ("Light", "light", Mode::Light), ("Dark", "dark", Mode::Dark)];
 const DENSITIES: &[(&str, &str, Density)] =
     &[("Comfortable", "comfortable", Density::Comfortable), ("Compact", "compact", Density::Compact)];
+const WIDTHS: &[(&str, &str, PageWidth)] =
+    &[("Default", "default", PageWidth::Default), ("Wide", "wide", PageWidth::Wide), ("Full", "full", PageWidth::Full)];
 const DATES: &[(&str, &str, Dates)] = &[("Relative", "relative", Dates::Relative), ("Full", "full", Dates::Full)];
 const README_DISPLAYS: &[(&str, &str, ReadmeDisplay)] = &[
     ("Show", "show", ReadmeDisplay::Show),
@@ -381,6 +383,14 @@ impl Appearance {
                 segmented(&["density"], s.density, DENSITIES, cx),
                 cx,
             ),
+            "view.width" => setting_row(
+                &["view", "width"],
+                "Page width",
+                "Maximum width of page content on wide displays.",
+                false,
+                segmented(&["view", "width"], s.view.width, WIDTHS, cx),
+                cx,
+            ),
             "dates" => setting_row(
                 &["dates"],
                 "Dates",
@@ -510,7 +520,8 @@ impl Render for Appearance {
         let theme_keys = ["theme.mode", "theme.light", "theme.dark", "theme.accent", "theme.accent_links"];
         let theme = group("Theme", cx).children(theme_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let size_keys = ["font.ui", "font.size", "font.code", "font.code_size", "font.ligatures", "density", "dates"];
+        let size_keys =
+            ["font.ui", "font.size", "font.code", "font.code_size", "font.ligatures", "density", "view.width", "dates"];
         let sizes =
             group("Text and spacing", cx).children(size_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
