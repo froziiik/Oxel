@@ -1,8 +1,7 @@
 //! Contribution activity below the graph on a person's Overview tab: month by month
 //! (skipping empty months from the loaded calendar) or filtered to a single clicked day.
 
-use github::graph::RepoName;
-use github::profile::{Contributions, ContributionsAnswer, InRepo, NewRepo};
+use github::profile::{ContribRepo, Contributions, ContributionsAnswer, InRepo, NewRepo};
 use gpui_kit::{prelude::*, *};
 use sync::profile as wants;
 use ui::{ActiveLook, Button, ButtonVariants, Octicon, color, octicon, time};
@@ -210,11 +209,11 @@ impl ProfilePage {
         let today = today_utc();
         if let Some(day) = self.selected_day.clone() {
             let max_age = if force { 0 } else { wants::day_max_age(&day, today) };
-            self.want(wants::activity_day(&login, &day, self.organization.as_deref()), max_age, cx);
+            self.want(wants::activity_day(&login, &day, self.org_id()), max_age, cx);
         } else {
             for &(year, month) in &self.shown_months.clone() {
                 let max_age = if force { 0 } else { wants::month_max_age(year, month, today) };
-                self.want(wants::activity(&login, year, month, self.organization.as_deref()), max_age, cx);
+                self.want(wants::activity(&login, year, month, self.org_id()), max_age, cx);
             }
         }
     }
@@ -229,8 +228,7 @@ impl ProfilePage {
         let (account, login) = (self.account, &self.login);
         if let Some(day) = &self.selected_day {
             // Read strictly for the currently selected day so no other period can leak under this title.
-            let answer = hub
-                .saved::<ContributionsAnswer>(account, &wants::activity_day(login, day, self.organization.as_deref()));
+            let answer = hub.saved::<ContributionsAnswer>(account, &wants::activity_day(login, day, self.org_id()));
             self.day_activity = answer.and_then(|a| a.user.as_ref().map(|u| u.contributions_collection.clone()));
         } else {
             self.day_activity = None;
@@ -238,10 +236,8 @@ impl ProfilePage {
                 .shown_months
                 .iter()
                 .map(|&(year, month)| {
-                    let answer = hub.saved::<ContributionsAnswer>(
-                        account,
-                        &wants::activity(login, year, month, self.organization.as_deref()),
-                    )?;
+                    let answer =
+                        hub.saved::<ContributionsAnswer>(account, &wants::activity(login, year, month, self.org_id()))?;
                     answer.user.as_ref().map(|u| u.contributions_collection.clone())
                 })
                 .collect();
@@ -282,7 +278,7 @@ impl ProfilePage {
         self.shown_months.push(next);
         self.months.push(None);
         // Only ask for the newly appended month so "Show more activity" makes one request.
-        let want = wants::activity(&self.login, next.0, next.1, self.organization.as_deref());
+        let want = wants::activity(&self.login, next.0, next.1, self.org_id());
         self.want(want, wants::month_max_age(next.0, next.1, today), cx);
         self.reload(cx);
     }
@@ -513,7 +509,7 @@ impl ProfilePage {
     }
 
     /// The repository above its pull requests or issues.
-    fn group_line(&self, id: &str, repo: &RepoName, count: String, cx: &App) -> Div {
+    fn group_line(&self, id: &str, repo: &ContribRepo, count: String, cx: &App) -> Div {
         hstack(8.)
             .text_size(px(14.))
             .child(self.repo_link(SharedString::from(id.to_owned()), &repo.name_with_owner, cx))
@@ -554,9 +550,9 @@ impl ProfilePage {
         let want = match period {
             Period::Month(index) => {
                 let Some(&(year, month)) = self.shown_months.get(index) else { return div().into_any_element() };
-                wants::activity(&self.login, year, month, self.organization.as_deref())
+                wants::activity(&self.login, year, month, self.org_id())
             }
-            Period::Day => wants::activity_day(&self.login, period_id, self.organization.as_deref()),
+            Period::Day => wants::activity_day(&self.login, period_id, self.org_id()),
         };
         let state = hub(cx).read(cx).engine.page_state(self.account, &want.key());
         let Some(err) = state.error else {

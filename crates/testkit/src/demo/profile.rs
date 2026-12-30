@@ -132,12 +132,37 @@ fn calendar(login: &str, vars: &Value) -> Value {
         .collect();
     let total: u64 = days.iter().filter_map(|d| d["contributionCount"].as_u64()).sum();
     let weeks: Vec<Value> = days.chunks(7).map(|week| json!({"contributionDays": week})).collect();
+    // Mona is a member of the first two only: the others are organizations contributed to.
+    let done = |rows: &[(&str, u64)]| -> Vec<Value> {
+        rows.iter()
+            .filter(|(repo, _)| vars["org"].as_str().is_none_or(|org| repo.split('/').next() == org.strip_prefix("O_")))
+            .map(|(repo, n)| {
+                let owner = repo.split('/').next().unwrap_or_default();
+                let mut whose = json!({"login": owner, "avatarUrl": ""});
+                if owner != login {
+                    whose["id"] = json!(format!("O_{owner}"));
+                }
+                json!({"repository": {"nameWithOwner": repo, "owner": whose}, "contributions": {"totalCount": n}})
+            })
+            .collect()
+    };
+    let own = format!("{login}/dotfiles");
+    let commits = done(&[
+        ("acme/rocket", 40),
+        (&own, 20),
+        ("moonbase/api", 15),
+        ("acme/website", 10),
+        ("orbital-labs/sextant", 4),
+    ]);
+    let pulls = done(&[("moonbase/api", 7), ("deep-space-network/antenna", 2), ("acme/rocket", 1)]);
+    let issues = done(&[("acme/rocket", 1)]);
+    let sum = |rows: &[Value]| rows.iter().filter_map(|r| r["contributions"]["totalCount"].as_u64()).sum::<u64>();
     json!({
         "restrictedContributionsCount": 12,
-        "totalCommitContributions": if vars["org"].is_string(){40}else{89},
-        "totalIssueContributions":1,"totalPullRequestContributions":10,"totalPullRequestReviewContributions":0,
-        "commitContributionsByRepository":[{"repository":{"nameWithOwner":if vars["org"]=="O_moonbase"{"moonbase/api"}else{"acme/rocket"}}}],
-        "issueContributionsByRepository":[],"pullRequestContributionsByRepository":[],"pullRequestReviewContributionsByRepository":[],
+        "totalCommitContributions": sum(&commits), "totalIssueContributions": sum(&issues),
+        "totalPullRequestContributions": sum(&pulls), "totalPullRequestReviewContributions": 0,
+        "commitContributionsByRepository": commits, "issueContributionsByRepository": issues,
+        "pullRequestContributionsByRepository": pulls, "pullRequestReviewContributionsByRepository": [],
         "contributionCalendar": {"totalContributions": total, "weeks": weeks},
     })
 }
@@ -163,7 +188,12 @@ fn activity(login: &str, vars: &Value) -> Value {
     };
 
     if let Some(org) = vars["org"].as_str() {
-        let repo = if org == "O_moonbase" { "moonbase/api" } else { "acme/rocket" };
+        let repo = match org {
+            "O_moonbase" => "moonbase/api",
+            "O_orbital-labs" => "orbital-labs/sextant",
+            "O_deep-space-network" => "deep-space-network/antenna",
+            _ => "acme/rocket",
+        };
         return json!({"commitContributionsByRepository":commit_rows(&[(repo,2)])});
     }
     if single_day {

@@ -42,17 +42,19 @@ query Calendar($login: String!, $from: DateTime, $to: DateTime, $org: ID) {
     contributionsCollection(from: $from, to: $to, organizationID: $org) {
       restrictedContributionsCount
       totalCommitContributions totalIssueContributions totalPullRequestContributions totalPullRequestReviewContributions
-      commitContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
-      issueContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
-      pullRequestContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
-      pullRequestReviewContributionsByRepository(maxRepositories: 10) { repository { nameWithOwner } }
+      commitContributionsByRepository(maxRepositories: 100) { repository { ...In } contributions { totalCount } }
+      issueContributionsByRepository(maxRepositories: 100) { repository { ...In } contributions { totalCount } }
+      pullRequestContributionsByRepository(maxRepositories: 100) { repository { ...In } contributions { totalCount } }
+      pullRequestReviewContributionsByRepository(maxRepositories: 100) { repository { ...In } contributions { totalCount } }
+      repositoryContributions(first: 100) { totalCount nodes { repository { nameWithOwner } } }
       contributionCalendar {
         totalContributions
         weeks { contributionDays { date contributionCount contributionLevel weekday } }
       }
     }
   }
-}";
+}
+fragment In on Repository { nameWithOwner owner { login avatarUrl ... on Organization { id } } }";
 
 const ACTIVITY: &str = "\
 query Activity($login: String!, $from: DateTime!, $to: DateTime!, $org: ID) {
