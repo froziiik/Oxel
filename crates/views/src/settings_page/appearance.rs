@@ -402,6 +402,14 @@ impl Appearance {
                 false,
                 cx,
             ),
+            "profile.show_overview" => toggle_row(
+                "Show activity overview",
+                "Show the activity breakdown chart below the contribution graph.",
+                &["profile", "show_overview"],
+                s.profile.show_overview && s.profile.show_graph,
+                !s.profile.show_graph,
+                cx,
+            ),
             _ => return None,
         })
     }
@@ -494,7 +502,7 @@ impl Render for Appearance {
         let sizes =
             group("Text and spacing", cx).children(size_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let profile_keys = ["theme.graph", "profile.show_graph", "profile.readme"];
+        let profile_keys = ["theme.graph", "profile.show_graph", "profile.show_overview", "profile.readme"];
         let profiles =
             group("Profiles", cx).children(profile_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 

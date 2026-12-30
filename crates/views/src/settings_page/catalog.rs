@@ -359,6 +359,16 @@ pub const CATALOG: &[SettingMeta] = &[
         default_text: "On",
         is_changed: |s| s.profile.show_graph != Settings::default().profile.show_graph,
     },
+    SettingMeta {
+        section: AppSettings::Appearance,
+        heading: "Profiles",
+        title: "Show activity overview",
+        help: "Show the activity breakdown chart below the contribution graph.",
+        key: &["profile", "show_overview"],
+        file_key: "profile.show_overview",
+        default_text: "On",
+        is_changed: |s| s.profile.show_overview != Settings::default().profile.show_overview,
+    },
     // Shortcuts
     SettingMeta {
         section: AppSettings::Shortcuts,

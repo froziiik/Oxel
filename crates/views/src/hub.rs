@@ -232,15 +232,16 @@ impl Hub {
         hub
     }
 
-    /// How diffs look was once only remembered, not a setting. Moves those choices to the settings file, once.
+    /// How diffs and profiles look was once only remembered, not a setting. Moves those choices to the settings file, once.
     fn keep_earlier_diff_choices(&mut self) {
         let was_on = |key| self.store.setting::<bool>(key).ok().flatten() == Some(true);
         let mut moved = false;
-        for (key, to, value) in [
-            ("split_diff", "view", settings::Value::from("split")),
-            ("diff_without_whitespace", "hide_whitespace", settings::Value::from(true)),
+        for (key, path, value) in [
+            ("split_diff", &["diff", "view"][..], settings::Value::from("split")),
+            ("diff_without_whitespace", &["diff", "hide_whitespace"][..], settings::Value::from(true)),
+            ("profile.hide_overview", &["profile", "show_overview"][..], settings::Value::from(false)),
         ] {
-            if was_on(key) && self.settings_file.edit(&["diff", to], value).is_ok() {
+            if was_on(key) && self.settings_file.edit(path, value).is_ok() {
                 let _ = self.store.set_setting(key, &false);
                 moved = true;
             }

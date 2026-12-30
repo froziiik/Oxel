@@ -1095,3 +1095,14 @@ fn profile_show_graph_defaults_on_and_validates() {
     assert_eq!(problems.len(), 1);
     assert!(s.profile.show_graph);
 }
+
+#[test]
+fn profile_show_overview_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.profile.show_overview);
+    let (s, problems) = Settings::parse("[profile]\nshow_overview = false");
+    assert!(problems.is_empty());
+    assert!(!s.profile.show_overview);
+    let (s, problems) = Settings::parse("[profile]\nshow_overview = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.profile.show_overview);
+}

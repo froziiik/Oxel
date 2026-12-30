@@ -191,6 +191,12 @@ impl ProfilePage {
             if profile.readme != settings::ReadmeDisplay::Collapsed {
                 this.readme_expanded = false;
             }
+            let hide_overview = !profile.show_overview;
+            this.calendar.update(cx, |view, _| view.hide_overview = hide_overview);
+            if hide_overview && this.organization.is_some() {
+                this.set_organization(None, cx);
+                return;
+            }
             if this.tab == ProfileTab::Overview {
                 if profile.readme == settings::ReadmeDisplay::Hide {
                     this.readme.clear();
@@ -207,7 +213,7 @@ impl ProfilePage {
             this.arrange(cx);
         })
         .detach();
-        let hidden = hub.read(cx).store.setting::<bool>("profile.hide_overview").ok().flatten().unwrap_or(false);
+        let hidden = !hub.read(cx).settings.profile.show_overview;
         let calendar = cx.new(|_| CalendarView::default());
         calendar.update(cx, |view, _| {
             view.hide_overview = hidden;
@@ -223,8 +229,8 @@ impl ProfilePage {
         .detach();
         cx.subscribe(&calendar, |this: &mut Self, calendar, event: &OverviewShown, cx| {
             let hidden = !event.0;
-            let _ = crate::hub(cx).read(cx).store.set_setting("profile.hide_overview", &hidden);
             calendar.update(cx, |view, _| view.hide_overview = hidden);
+            crate::hub(cx).clone().update(cx, |hub, cx| hub.set(&["profile", "show_overview"], event.0, cx));
             // The buttons to leave an organization again are hidden too.
             if hidden && this.organization.is_some() {
                 this.set_organization(None, cx);
