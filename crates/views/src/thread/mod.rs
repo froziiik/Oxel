@@ -332,8 +332,11 @@ impl ThreadPage {
                 this.check_reverted(cx);
                 this.reload(cx);
             }
-            Change::Image(_) => {
-                this.list.remeasure();
+            Change::Image(url) => {
+                // Avatars have fixed dimensions; remeasuring the entire list on every avatar arrival stalls scrolling.
+                if !crate::is_avatar_url(url) {
+                    this.list.remeasure();
+                }
                 cx.notify();
             }
             _ => {}
@@ -586,7 +589,7 @@ impl ThreadPage {
         if self.model.watched.is_none() {
             self.ask_watched(FRESH, cx);
         }
-        let people = self.completion_people(cx);
+        let people = self.completion_people();
         let about =
             (self.model.issue.as_ref().and_then(|i| i.user.as_ref()).map(|u| u.login.clone()), self.subject.number);
         self.composer.update(cx, |e, _| {
@@ -632,16 +635,10 @@ impl ThreadPage {
         self.arrange(cx);
     }
 
-    fn completion_people(&self, cx: &App) -> Vec<User> {
-        let store = hub(cx).read(cx).store.clone();
-        let assignees: Vec<User> = store
-            .list(self.subject.account, &editing::assignees(&self.subject.repo).key())
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+    fn completion_people(&self) -> Vec<User> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        for u in self.model.participants().into_iter().chain(assignees) {
+        for u in self.model.participants().into_iter().chain(self.model.assignees.iter().cloned()) {
             if !u.login.is_empty() && seen.insert(u.login.to_lowercase()) {
                 out.push(u);
             }
@@ -836,7 +833,7 @@ impl ThreadPage {
             Target::Lines(lines) => self.picked_suggestion(lines),
             _ => None,
         };
-        let people = self.completion_people(cx);
+        let people = self.completion_people();
         let account = self.subject.account;
         let repo = self.subject.repo.clone();
         // Something else may be half written.

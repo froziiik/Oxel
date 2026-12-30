@@ -120,7 +120,7 @@ pub use history::HistoryPage;
 pub use home::{HomePage, Search as SearchFromHome};
 pub use hub::{
     CloneGone, CloneInfo, ClonesChanged, How, Hub, IssueMoved, LinkContextMenu, LinkPreview, Open, RepoMoved,
-    SettingsChanged, avatar, hub, open_link, picture, try_hub,
+    SettingsChanged, avatar, hub, is_avatar_url, open_link, picture, try_hub,
 };
 pub use inbox::{FocusDone, FocusNext, FocusSnooze, FocusStep, InboxView, focus_bar, page_of};
 pub use insights::InsightsPage;

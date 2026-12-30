@@ -66,6 +66,8 @@ pub struct Model {
     pub documents: Vec<Document>,
     pub fields: Option<IssueFields>,
     pub branches: Option<Vec<Branch>>,
+    /// Potential assignees cached in the store, loaded off the UI thread for composer completions.
+    pub assignees: Vec<User>,
     pub entries: Vec<Entry>,
     /// The key of each entry.
     pub keys: Vec<u64>,
@@ -1278,6 +1280,8 @@ impl Model {
         }
         let (events, whole) =
             store.list_so_far(account, &wants::timeline(repo, number).key()).ok().flatten().unwrap_or_default();
+        loader.model.assignees =
+            store.list(account, &editing::assignees(repo).key()).ok().flatten().unwrap_or_default();
         loader.model.whole = whole;
         loader.timeline(events, subject);
         loader.name_original(subject);

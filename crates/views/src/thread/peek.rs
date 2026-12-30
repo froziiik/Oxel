@@ -121,8 +121,10 @@ impl Peek {
     fn new(account: u64, route: Option<Route>, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&hub(cx).clone(), |this, _, change: &Change, cx| match change {
             Change::Page(account, key) if *account == this.account && this.keys.contains(key) => this.reload(cx),
-            Change::Image(_) => {
-                this.list.remeasure();
+            Change::Image(url) => {
+                if !crate::is_avatar_url(url) {
+                    this.list.remeasure();
+                }
                 cx.notify();
             }
             _ => {}

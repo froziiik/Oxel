@@ -533,6 +533,11 @@ pub fn open_link(account: u64, url: &str, background: bool, cx: &mut App) {
     }
 }
 
+/// Whether `url` is a fixed-size GitHub avatar image that never changes row heights when decoded.
+pub fn is_avatar_url(url: &str) -> bool {
+    url.starts_with("https://avatars.githubusercontent.com/")
+}
+
 /// A round picture of someone. A plain circle until it has loaded.
 pub fn avatar(account: u64, url: &str, size: f32, cx: &App) -> AnyElement {
     picture(account, url, size, size / 2., cx)
