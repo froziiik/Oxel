@@ -10,6 +10,7 @@ use views::{AppSettings, Gap, GistTab, How, ProfileTab, Route, avatar, hub};
 use super::{
     AddAccount, OpenSettings,
     header::{confirm_sign_out, open, set_scope},
+    show_about,
 };
 
 /// As wide as GitHub's.
@@ -127,6 +128,7 @@ impl Menu {
             .item(row(Octicon::Paintbrush, "Appearance").on_click(move |_, _, cx| {
                 open(How::Here, account, Route::Settings(AppSettings::Appearance), cx);
             }))
+            .item(row(Octicon::Info, "About Oxel").on_click(|_, window, cx| show_about(window, cx)))
             .separator()
             .item(
                 row(Octicon::SignOut, sign_out)
@@ -245,7 +247,10 @@ pub(super) fn account_menu(cx: &App) -> impl IntoElement + use<> {
         let popup = popup.min_w(px(WIDTH)).max_w(px(320.)).scrollable(true).max_h(room).check_side(Side::Right);
         match &menu {
             Some(menu) => menu.first(popup, cx),
-            None => popup.item(row(Octicon::PersonAdd, "Add account…").action(Box::new(AddAccount))),
+            None => popup
+                .item(row(Octicon::PersonAdd, "Add account…").action(Box::new(AddAccount)))
+                .separator()
+                .item(row(Octicon::Info, "About Oxel").on_click(|_, window, cx| show_about(window, cx))),
         }
     })
 }
