@@ -1165,3 +1165,14 @@ fn view_width_parses_default_wide_and_full() {
     assert_eq!(problems.len(), 1);
     assert_eq!(s.view.width, PageWidth::Default);
 }
+
+#[test]
+fn view_animate_images_defaults_on_and_validates() {
+    assert!(Settings::parse("").0.view.animate_images);
+    let (s, problems) = Settings::parse("[view]\nanimate_images = false");
+    assert!(problems.is_empty());
+    assert!(!s.view.animate_images);
+    let (s, problems) = Settings::parse("[view]\nanimate_images = 'no'");
+    assert_eq!(problems.len(), 1);
+    assert!(s.view.animate_images);
+}

@@ -58,6 +58,7 @@ pub const TEMPLATE: &str = "\
 # header = \"scrolls\" # \"scrolls\" (header moves away when scrolling) or \"stays\" (always visible)
 # lists = \"page\" # \"page\" (lists scroll the whole page) or \"box\" (lists scroll inside their box)
 # width = \"default\" # \"default\" (1216 px), \"wide\" (1536 px) or \"full\"
+# animate_images = true # play animated GIF and WebP images
 # [cards] # hover cards shown when resting the pointer on a link
 # enabled = true
 # people = true
@@ -195,7 +196,7 @@ cfg_struct! {
     #[derive(Default)] Settings { merge: Merge, diff: Diff, dates: Dates, theme: Theme, profile: Profile, tabs: Tabs, font: Font, density: Density, global_shortcut: String, inbox: Inbox, view: View, cards: Cards, reviews: Reviews, history: History, alerts: Alerts, keys: BTreeMap<String, String>, rules: Vec<Rule>, updates: Updates, offline: Offline, git: Git, gh: Gh, filters: BTreeMap<String, String>, searches: Vec<(String, SavedSearch)>, replies: BTreeMap<String, String> }
     #[derive(Eq)] Cards { enabled: bool, people: bool, repositories: bool, issues_and_pulls: bool, commits: bool, teams: bool, labels: bool, milestones: bool }
     #[derive(Eq)] Profile { readme: ReadmeDisplay, show_graph: bool, show_overview: bool, default_tab: ProfileDefaultTab }
-    #[derive(Eq)] View { loading: Loading, load_on_point: bool, link_addresses: bool, header: Header, lists: Lists, width: PageWidth }
+    #[derive(Eq)] View { loading: Loading, load_on_point: bool, link_addresses: bool, header: Header, lists: Lists, width: PageWidth, animate_images: bool }
     #[derive(Eq)] Diff { view: DiffView, tab_width: u8, hide_whitespace: bool, context: u8 }
     #[derive(Eq)] Theme { mode: Mode, light: String, dark: String, accent: String, accent_links: bool, graph: Graph }
     #[derive(Eq)] Tabs { first: Start, first_opens: FirstOpens, swipe: bool, double_click_pin: bool, thread_title: ThreadTitle, new: Start, restore: Restore }
@@ -222,7 +223,7 @@ defaults!(
     Tabs => Self { restore: Restore::All, first: Start::Inbox, first_opens: FirstOpens::Here, swipe: true, double_click_pin: true, thread_title: ThreadTitle::Title, new: Start::Home },
     Font => Self { ui: None, code: None, size: 14.0, code_size: 12.0, ligatures: true },
     Inbox => Self { group_by: GroupBy::Date, mark_read_on_open: true, opens: InboxOpens::Tab },
-    View => Self { loading: Loading::Placeholders, load_on_point: true, link_addresses: true, header: Header::Scrolls, lists: Lists::Page, width: PageWidth::Default },
+    View => Self { loading: Loading::Placeholders, load_on_point: true, link_addresses: true, header: Header::Scrolls, lists: Lists::Page, width: PageWidth::Default, animate_images: true },
     Cards => Self { enabled: true, people: true, repositories: true, issues_and_pulls: true, commits: true, teams: true, labels: true, milestones: true },
     Reviews => Self { keep_drafts_local: false },
     History => Self { record: true },
@@ -457,7 +458,8 @@ impl Settings {
                     "link_addresses" => c.bool(&mut s.view.link_addresses, "view.link_addresses", v, sp),
                     "header" => c.en(&mut s.view.header, "view.header", v, sp, "\"scrolls\" or \"stays\"", &[("scrolls", Header::Scrolls), ("stays", Header::Stays)]),
                     "lists" => c.en(&mut s.view.lists, "view.lists", v, sp, "\"page\" or \"box\"", &[("page", Lists::Page), ("box", Lists::Box)]),
-                    "width" => c.en(&mut s.view.width, "view.width", v, sp, "\"default\", \"wide\" or \"full\"", &[("default", PageWidth::Default), ("wide", PageWidth::Wide), ("full", PageWidth::Full)])),
+                    "width" => c.en(&mut s.view.width, "view.width", v, sp, "\"default\", \"wide\" or \"full\"", &[("default", PageWidth::Default), ("wide", PageWidth::Wide), ("full", PageWidth::Full)]),
+                    "animate_images" => c.bool(&mut s.view.animate_images, "view.animate_images", v, sp)),
                 "cards" => walk!(c, "cards", item, sp, |c, k, v, sp|
                     "enabled" => c.bool(&mut s.cards.enabled, "cards.enabled", v, sp),
                     "people" => c.bool(&mut s.cards.people, "cards.people", v, sp),

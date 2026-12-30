@@ -399,6 +399,14 @@ impl Appearance {
                 segmented(&["dates"], s.dates, DATES, cx),
                 cx,
             ),
+            "view.animate_images" => toggle_row(
+                "Play animated images",
+                "Animate GIF and WebP images. When off, only the first frame is shown.",
+                &["view", "animate_images"],
+                s.view.animate_images,
+                false,
+                cx,
+            ),
             "theme.graph" => self.graph_row(&s.theme, cx),
             "profile.readme" => setting_row(
                 &["profile", "readme"],
@@ -520,8 +528,17 @@ impl Render for Appearance {
         let theme_keys = ["theme.mode", "theme.light", "theme.dark", "theme.accent", "theme.accent_links"];
         let theme = group("Theme", cx).children(theme_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 
-        let size_keys =
-            ["font.ui", "font.size", "font.code", "font.code_size", "font.ligatures", "density", "view.width", "dates"];
+        let size_keys = [
+            "font.ui",
+            "font.size",
+            "font.code",
+            "font.code_size",
+            "font.ligatures",
+            "density",
+            "view.width",
+            "dates",
+            "view.animate_images",
+        ];
         let sizes =
             group("Text and spacing", cx).children(size_keys.into_iter().filter_map(|k| self.render_setting(k, cx)));
 

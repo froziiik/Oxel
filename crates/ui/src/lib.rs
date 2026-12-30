@@ -40,7 +40,7 @@ pub use gpui_kit::{
 };
 pub use highlight::{highlight, language};
 pub use icons::Octicon;
-pub use images::RecentImages;
+pub use images::{RecentImages, animate_images, set_animate_images};
 pub use keep_selection::{CopyRange, TextBetween, keep_selection};
 pub use rich_text::{OnLink, OnPoint, Pointing, RichText, hand_over_text};
 pub use symbols::{Symbol, SymbolKind, has_symbols, symbols, symbols_around};

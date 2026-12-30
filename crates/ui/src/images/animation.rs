@@ -11,35 +11,39 @@ use image::{
     codecs::{gif::GifDecoder, webp::WebPDecoder},
 };
 
-pub(super) fn load(path: &Path, limit: usize) -> ImageResult<Option<Vec<Frame>>> {
+pub(super) fn load(path: &Path, limit: usize, animate: bool) -> ImageResult<Option<Vec<Frame>>> {
     let file = File::open(path)?;
     // Keep GPUI's local file size limit.
     if file.metadata()?.len() > 128 << 20 {
         return Err(too_large());
     }
-    decode(BufReader::new(file), limit)
+    decode(BufReader::new(file), limit, animate)
 }
 
 fn too_large() -> image::ImageError {
     image::ImageError::Limits(image::error::LimitError::from_kind(image::error::LimitErrorKind::InsufficientMemory))
 }
 
-fn decode(mut reader: impl BufRead + Seek, limit: usize) -> ImageResult<Option<Vec<Frame>>> {
+fn decode(mut reader: impl BufRead + Seek, limit: usize, animate: bool) -> ImageResult<Option<Vec<Frame>>> {
     match image::guess_format(reader.fill_buf()?).ok() {
-        Some(ImageFormat::Gif) => frames(GifDecoder::new(reader)?, limit).map(Some),
+        Some(ImageFormat::Gif) => frames(GifDecoder::new(reader)?, limit, animate).map(Some),
         Some(ImageFormat::WebP) => {
             let mut decoder = WebPDecoder::new(reader)?;
             if !decoder.has_animation() {
                 return Ok(None);
             }
             decoder.set_background_color(Rgba([0; 4]))?;
-            frames(decoder, limit).map(Some)
+            frames(decoder, limit, animate).map(Some)
         }
         _ => Ok(None),
     }
 }
 
-fn frames<'a>(mut decoder: impl ImageDecoder + AnimationDecoder<'a>, limit: usize) -> ImageResult<Vec<Frame>> {
+fn frames<'a>(
+    mut decoder: impl ImageDecoder + AnimationDecoder<'a>,
+    limit: usize,
+    animate: bool,
+) -> ImageResult<Vec<Frame>> {
     let (w, h) = decoder.dimensions();
     let size = (w as usize)
         .checked_mul(h as usize)
@@ -59,6 +63,9 @@ fn frames<'a>(mut decoder: impl ImageDecoder + AnimationDecoder<'a>, limit: usiz
             pixel.swap(0, 2); // GPUI expects BGRA.
         }
         result.push(frame);
+        if !animate {
+            break;
+        }
         if result.len() == capacity {
             result.truncate(1);
             break;
@@ -109,9 +116,32 @@ mod tests {
 
     #[test]
     fn small_gif_keeps_frames_and_swaps_red_and_blue() {
-        let frames = decode(std::io::Cursor::new(gif(2).as_slice()), 1024).unwrap().unwrap();
+        let frames = decode(std::io::Cursor::new(gif(2).as_slice()), 1024, true).unwrap().unwrap();
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].buffer().get_pixel(0, 0).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn static_mode_keeps_only_the_first_frame_for_gif_and_webp() {
+        let gif_frames = decode(std::io::Cursor::new(gif(4).as_slice()), 1024, false).unwrap().unwrap();
+        assert_eq!(gif_frames.len(), 1);
+        assert_eq!(gif_frames[0].buffer().get_pixel(0, 0).0, [0, 0, 255, 255]);
+
+        let mut still = Vec::new();
+        WebPEncoder::new_lossless(&mut still).encode(&[255, 0, 0, 255], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
+        let mut data = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02".to_vec();
+        data.extend([0; 9]);
+        data.extend(b"ANIM\x06\0\0\0");
+        data.extend([0; 6]);
+        for _ in 0..3 {
+            data.extend(b"ANMF");
+            data.extend(((16 + still.len() - 12) as u32).to_le_bytes());
+            data.extend([0; 16]);
+            data.extend(&still[12..]);
+        }
+        let size = (data.len() - 8) as u32;
+        data[4..8].copy_from_slice(&size.to_le_bytes());
+        assert_eq!(decode(std::io::Cursor::new(data.as_slice()), 128, false).unwrap().unwrap().len(), 1);
     }
 
     #[test]
@@ -121,7 +151,7 @@ mod tests {
         let mut data = gif(30);
         data.truncate(data.len() / 2);
         std::fs::write(&file, &data).unwrap();
-        let frames = load(&file, 4 * 64).unwrap().unwrap();
+        let frames = load(&file, 4 * 64, true).unwrap().unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(std::fs::read(file).unwrap(), data);
     }
@@ -130,14 +160,17 @@ mod tests {
     fn oversized_canvas_is_rejected_before_decoding() {
         let mut data = gif(1);
         data[6..10].fill(255);
-        assert!(matches!(decode(std::io::Cursor::new(data.as_slice()), 48 << 20), Err(image::ImageError::Limits(_))));
+        assert!(matches!(
+            decode(std::io::Cursor::new(data.as_slice()), 48 << 20, true),
+            Err(image::ImageError::Limits(_))
+        ));
     }
 
     #[test]
     fn webp_uses_the_same_budget_and_static_images_use_gpui() {
         let mut still = Vec::new();
         WebPEncoder::new_lossless(&mut still).encode(&[255, 0, 0, 255], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
-        assert!(decode(std::io::Cursor::new(still.as_slice()), 128).unwrap().is_none());
+        assert!(decode(std::io::Cursor::new(still.as_slice()), 128, true).unwrap().is_none());
         // A 1x1 animated canvas with three copies of the lossless image chunk.
         let mut data = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02".to_vec();
         data.extend([0; 9]);
@@ -151,7 +184,7 @@ mod tests {
         }
         let size = (data.len() - 8) as u32;
         data[4..8].copy_from_slice(&size.to_le_bytes());
-        assert_eq!(decode(std::io::Cursor::new(data.as_slice()), 128).unwrap().unwrap().len(), 3);
-        assert_eq!(decode(std::io::Cursor::new(data.as_slice()), 8).unwrap().unwrap().len(), 1);
+        assert_eq!(decode(std::io::Cursor::new(data.as_slice()), 128, true).unwrap().unwrap().len(), 3);
+        assert_eq!(decode(std::io::Cursor::new(data.as_slice()), 8, true).unwrap().unwrap().len(), 1);
     }
 }

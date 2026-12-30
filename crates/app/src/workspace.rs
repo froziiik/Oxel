@@ -587,6 +587,7 @@ pub struct Workspace {
     cycling_with_ctrl: bool,
     closed: Vec<Closed>,
     images: Entity<RecentImages>,
+    animate_images: bool,
     /// Shown instead of the page while signing in.
     sign_in: Option<Entity<SignInView>>,
     /// The user asked for another account, as opposed to having none.
@@ -817,6 +818,10 @@ impl Workspace {
             if !settings.view.link_addresses {
                 this.link_preview = None;
             }
+            if this.animate_images != settings.view.animate_images {
+                this.animate_images = settings.view.animate_images;
+                this.images.update(cx, |cache, cx| cache.clear(window, cx));
+            }
             window.refresh();
             cx.notify();
         })
@@ -868,6 +873,7 @@ impl Workspace {
             cycling_with_ctrl: false,
             closed: vec![],
             images,
+            animate_images: hub.read(cx).settings.view.animate_images,
             sign_in: None,
             adding: false,
             palette: None,

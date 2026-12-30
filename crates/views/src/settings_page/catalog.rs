@@ -421,6 +421,16 @@ pub const CATALOG: &[SettingMeta] = &[
     },
     SettingMeta {
         section: AppSettings::Appearance,
+        heading: "Text and spacing",
+        title: "Play animated images",
+        help: "Animate GIF and WebP images. When off, only the first frame is shown.",
+        key: &["view", "animate_images"],
+        file_key: "view.animate_images",
+        default_text: "On",
+        is_changed: |s| s.view.animate_images != Settings::default().view.animate_images,
+    },
+    SettingMeta {
+        section: AppSettings::Appearance,
         heading: "Profiles",
         title: "Contribution graph",
         help: "How it looks on profiles.",
