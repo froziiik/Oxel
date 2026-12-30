@@ -584,6 +584,7 @@ impl ProjectPage {
                             .when(has_picker_chevron, |d| {
                                 d.child(
                                     div()
+                                        .id(SharedString::from(format!("cell-chevron-{index}-{col}")))
                                         .flex_none()
                                         .when(!cell_selected, |el| {
                                             el.invisible().group_hover(group_name, |s| s.visible())

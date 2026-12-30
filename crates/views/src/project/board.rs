@@ -1480,6 +1480,7 @@ impl ProjectPage {
             let mid = menu_id.clone();
             let v = view.clone();
             div()
+                .id(SharedString::from(format!("{id}-more-wrap")))
                 .flex_none()
                 .w(px(0.))
                 .overflow_hidden()

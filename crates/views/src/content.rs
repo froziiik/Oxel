@@ -930,7 +930,7 @@ impl<'a> Draw<'a> {
         let to = task.clone();
         let index = task.index;
         let convert = self.convert.clone().map(|convert| {
-            div().flex_none().invisible().group_hover(group.clone(), |s| s.visible()).child(
+            div().id(("convert-wrap", index)).flex_none().invisible().group_hover(group.clone(), |s| s.visible()).child(
                 crate::bits::icon_button(("convert", index), Octicon::IssueTracks, "Convert to sub-issue", p)
                     .size(px(20.))
                     .on_click(move |_, _, cx| convert(index, cx)),
