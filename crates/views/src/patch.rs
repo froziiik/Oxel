@@ -489,8 +489,14 @@ impl PatchList {
         let p = cx.palette();
         let look = cx.look().clone();
         let sides = |d: Div| d.border_l_1().border_r_1().border_color(color(p.border_default));
+        // Lines instead of borders: a border is painted over the comment button, which sits across it.
+        let edge = || div().absolute().top_0().bottom_0().w(px(1.)).bg(color(p.border_default));
         let code_row = |d: Div| {
-            sides(d.w_full())
+            d.relative()
+                .w_full()
+                .px(px(1.))
+                .child(edge().left_0())
+                .child(edge().right_0())
                 .font_family(look.code_font.clone())
                 .font_features(look.code_features())
                 .text_size(look.code_size)
@@ -518,13 +524,8 @@ impl PatchList {
                     code_row(div())
                         .flex()
                         .child(side(left, true).flex_1().flex_basis(px(0.)))
-                        .child(
-                            side(right, false)
-                                .flex_1()
-                                .flex_basis(px(0.))
-                                .border_l_1()
-                                .border_color(color(p.border_muted)),
-                        )
+                        .child(div().w(px(1.)).flex_none().bg(color(p.border_muted)))
+                        .child(side(right, false).flex_1().flex_basis(px(0.)))
                         .into_any_element()
                 }
             }
