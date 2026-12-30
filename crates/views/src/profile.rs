@@ -42,6 +42,7 @@ use crate::{
     route::ProfileTab,
     sign_in::SignInAgain,
 };
+use activity::{Part, Period};
 use calendar::{CalendarView, DaySelected};
 use edit::{EditorEvent, ProfileEditor};
 use lists::Kind;
@@ -68,16 +69,18 @@ pub(super) fn private_mark(cx: &App) -> Stateful<Div> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Row {
+enum Row {
     ReadmeHead,
     ReadmeBlock(usize),
     /// The boxes of the first six repositories.
     Pinned,
     Calendar,
-    /// Filtered single-day contribution activity.
-    Day,
-    /// What happened in one month, indexed into `shown_months`.
-    Month(usize),
+    /// A line of what happened in a month or on the picked day. `last` ends an event.
+    Activity {
+        period: Period,
+        part: Part,
+        last: bool,
+    },
     MoreMonths,
     /// A heading above the list of an organization's repositories.
     ReposHead,
@@ -392,9 +395,9 @@ impl ProfilePage {
             } else {
                 rows.push(Row::Calendar);
                 if self.selected_day.is_some() {
-                    rows.push(Row::Day);
+                    rows.extend(self.activity_rows(Period::Day));
                 } else {
-                    rows.extend((0..self.shown_months.len()).map(Row::Month));
+                    rows.extend((0..self.shown_months.len()).flat_map(|i| self.activity_rows(Period::Month(i))));
                     if self.can_show_more_activity() {
                         rows.push(Row::MoreMonths);
                     }
@@ -415,7 +418,10 @@ impl ProfilePage {
         // Something further down can change without moving what is being read.
         if rows != self.rows {
             let same = rows.iter().zip(&self.rows).take_while(|(a, b)| a == b).count();
-            self.list.splice(same..self.rows.len(), rows.len() - same);
+            // Nor does something further up, such as a folded month.
+            let after =
+                rows[same..].iter().rev().zip(self.rows[same..].iter().rev()).take_while(|(a, b)| a == b).count();
+            self.list.splice(same..self.rows.len() - after, rows.len() - same - after);
             self.rows = rows;
         }
         self.list.remeasure();
@@ -971,6 +977,10 @@ impl ProfilePage {
 
     fn row(&mut self, index: usize, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.palette();
+        // There are many of these, so they do without a copy of the profile.
+        if let Some(&Row::Activity { period, part, last }) = self.rows.get(index) {
+            return self.activity_row(period, part, last, cx);
+        }
         let (Some(row), Some(profile)) = (self.rows.get(index).copied(), self.profile.clone()) else {
             return div().into_any_element();
         };
@@ -979,8 +989,7 @@ impl ProfilePage {
             Row::ReadmeBlock(b) => self.readme_block(b, width, window, cx),
             Row::Pinned => self.pinned(&profile, width, cx),
             Row::Calendar => self.calendar_row(&profile, width, cx),
-            Row::Day => self.day_row(cx),
-            Row::Month(back) => self.month_row(back, cx),
+            Row::Activity { period, part, last } => self.activity_row(period, part, last, cx),
             Row::MoreMonths => div()
                 .pb(px(32.))
                 .child(

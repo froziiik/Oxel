@@ -299,6 +299,27 @@ fn activity(login: &str, vars: &Value) -> Value {
             .collect()
     };
 
+    if login == "priya-ops" {
+        // As much as Oxel asks for in one month: 25 repositories with 10 of each kind.
+        let names: Vec<String> = (1..=25).map(|n| format!("acme/module-{n:02}")).collect();
+        let pulls: Vec<_> = names
+            .iter()
+            .enumerate()
+            .flat_map(|(r, name)| {
+                (0..10).map(move |n| {
+                    (name.as_str(), 10 * r as u64 + n + 1, "Tighten the bolts that hold it together", "MERGED", false)
+                })
+            })
+            .collect();
+        let commits: Vec<_> = names.iter().map(|name| (name.as_str(), 12)).collect();
+        return json!({
+            "hasActivityInThePast": true,
+            "commitContributionsByRepository": commit_rows(&commits),
+            "pullRequestContributionsByRepository": pr_groups(&pulls),
+            "pullRequestReviewContributionsByRepository": pr_groups(&pulls),
+        });
+    }
+
     let created = &own_repos(login)[month % 6];
     json!({
         "restrictedContributionsCount": 1 + month % 4,

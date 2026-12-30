@@ -40,6 +40,7 @@ LARGE = {
     "100,000 rows": {"Code": {"repo": REPO, "rev": "main", "path": "samples/flight.csv"}},
     "100,000 log lines": {"Run": {"repo": REPO, "id": 9001, "attempt": None, "job": 5003}},
     "40,000 lines": {"Code": {"repo": REPO, "rev": "main", "path": "samples/flight.log"}},
+    "500 pull requests in a month": {"Profile": {"login": "priya-ops", "tab": "Overview"}},
 }
 
 
