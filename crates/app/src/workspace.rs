@@ -758,7 +758,17 @@ impl Workspace {
                 this.refresh_offline_time(cx);
                 cx.notify();
             }
-            Change::Image(_) | Change::Inbox(_) | Change::Transfers => cx.notify(),
+            Change::Image(url) => {
+                // Workspace chrome only renders the signed-in accounts' avatars.
+                let base = url.split('?').next().unwrap_or(url);
+                let is_account_avatar = views::hub(cx).read(cx).accounts.iter().any(|a| {
+                    !a.avatar_url.is_empty() && a.avatar_url.split('?').next().unwrap_or(&a.avatar_url) == base
+                });
+                if is_account_avatar {
+                    cx.notify();
+                }
+            }
+            Change::Inbox(_) | Change::Transfers => cx.notify(),
             // The numbers next to "Issues" and the like, and the viewer's own status in the header.
             Change::Page(account, key) => {
                 if let Some(tab) = this.tabs.get(this.active)
@@ -2445,8 +2455,11 @@ impl Render for Workspace {
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let horizontal_child = ui::take_horizontal_scroll(window, cx);
-                let settings = hub(cx).read(cx).settings.clone();
-                let enabled = settings.tabs.swipe && swipe::system_swipe_enabled() && !this.overlays_open(window, cx);
+                let (tabs_swipe, header_mode) = {
+                    let s = &hub(cx).read(cx).settings;
+                    (s.tabs.swipe, s.view.header)
+                };
+                let enabled = tabs_swipe && swipe::system_swipe_enabled() && !this.overlays_open(window, cx);
                 let (can_back, can_forward) =
                     (!this.tabs[this.active].back.is_empty(), !this.tabs[this.active].forward.is_empty());
                 let prev = this.swipe.indicator();
@@ -2463,7 +2476,7 @@ impl Render for Workspace {
                     this.step(matches!(dir, swipe::SwipeStep::Forward), window, cx);
                     return;
                 }
-                if settings.view.header == settings::Header::Scrolls
+                if header_mode == settings::Header::Scrolls
                     && this.sign_in.is_none()
                     && !this.overlays_open(window, cx)
                     && let Some(top) = this.tabs[this.active].page.as_ref().and_then(|p| p.scroll_top(cx))
