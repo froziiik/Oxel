@@ -78,7 +78,57 @@ struct KitKeys {
 fn voice_over_enabled() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().isVoiceOverEnabled()
 }
-#[cfg(not(target_os = "macos"))]
+
+#[cfg(windows)]
+fn voice_over_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETSCREENREADER, SystemParametersInfoW};
+
+    let mut enabled: i32 = 0;
+    // SAFETY: `enabled` is a stack `BOOL` (`i32`) as expected by `SPI_GETSCREENREADER`.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&raw mut enabled).cast(), 0) };
+    ok != 0 && enabled != 0
+}
+
+#[cfg(target_os = "linux")]
+fn voice_over_enabled() -> bool {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    static ENABLED: AtomicBool = AtomicBool::new(false);
+    static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
+
+    let stale =
+        LAST_CHECK.lock().map(|guard| guard.is_none_or(|at| at.elapsed() >= Duration::from_secs(10))).unwrap_or(false);
+    if stale && IN_FLIGHT.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+        // Refresh off the UI thread so keystroke interception never blocks on D-Bus.
+        std::thread::spawn(|| {
+            struct Clear;
+            impl Drop for Clear {
+                fn drop(&mut self) {
+                    IN_FLIGHT.store(false, Ordering::Release);
+                }
+            }
+            let _clear = Clear;
+            let active = query_linux_screen_reader().unwrap_or(false);
+            ENABLED.store(active, Ordering::Relaxed);
+            if let Ok(mut guard) = LAST_CHECK.lock() {
+                *guard = Some(Instant::now());
+            }
+        });
+    }
+    ENABLED.load(Ordering::Relaxed)
+}
+
+#[cfg(target_os = "linux")]
+fn query_linux_screen_reader() -> Option<bool> {
+    let conn = zbus::blocking::Connection::session().ok()?;
+    let proxy = zbus::blocking::Proxy::new(&conn, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status").ok()?;
+    proxy.get_property::<bool>("ScreenReaderEnabled").ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn voice_over_enabled() -> bool {
     false
 }

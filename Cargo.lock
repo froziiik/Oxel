@@ -6951,6 +6951,8 @@ dependencies = [
  "tempfile",
  "ui",
  "views",
+ "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -9151,6 +9153,7 @@ dependencies = [
  "testkit",
  "ureq",
  "windows-sys 0.61.2",
+ "zbus 5.19.0",
  "zeroize",
 ]
 

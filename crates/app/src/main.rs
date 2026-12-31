@@ -39,11 +39,34 @@ fn default_home() -> PathBuf {
 }
 
 fn settings_path() -> PathBuf {
-    match std::env::var_os("OXEL_HOME") {
-        Some(home) => PathBuf::from(home).join("settings.toml"),
-        None if cfg!(windows) => default_home().join("settings.toml"),
-        None => std::env::home_dir().unwrap_or_default().join(".config/oxel/settings.toml"),
+    settings_path_with(
+        std::env::var_os("OXEL_HOME"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::home_dir().unwrap_or_default(),
+        cfg!(target_os = "linux"),
+    )
+}
+
+fn settings_path_with(
+    oxel_home: Option<std::ffi::OsString>,
+    xdg_config_home: Option<std::ffi::OsString>,
+    home_dir: PathBuf,
+    use_xdg: bool,
+) -> PathBuf {
+    if let Some(home) = oxel_home {
+        return PathBuf::from(home).join("settings.toml");
     }
+    if cfg!(windows) {
+        return default_home().join("settings.toml");
+    }
+    if use_xdg {
+        let base = xdg_config_home
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home_dir.join(".config"));
+        return base.join("oxel/settings.toml");
+    }
+    home_dir.join(".config/oxel/settings.toml")
 }
 
 pub fn look(settings: &Settings, cx: &App) -> Look {
@@ -103,7 +126,64 @@ pub fn since_launch() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().saturating_sub(start).as_secs_f64() * 1000.
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn since_launch() -> f64 {
+    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else { return 0. };
+    let Ok(uptime) = std::fs::read_to_string("/proc/uptime") else { return 0. };
+    // SAFETY: `sysconf(_SC_CLK_TCK)` is thread-safe and takes a constant selector.
+    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    parse_linux_since_launch(&stat, &uptime, ticks_per_sec).unwrap_or(0.)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_since_launch(stat: &str, uptime: &str, ticks_per_sec: i64) -> Option<f64> {
+    if ticks_per_sec <= 0 {
+        return None;
+    }
+    // Field 2 is `(comm)` and may contain spaces or parentheses, so split after the last `)`.
+    let (_, rest) = stat.rsplit_once(')')?;
+    // Field 3 is index 0 after `)`, so field 22 (`starttime`) is index 19.
+    let start_ticks: u64 = rest.split_ascii_whitespace().nth(19)?.parse().ok()?;
+    let uptime_secs: f64 = uptime.split_ascii_whitespace().next()?.parse().ok()?;
+    if !uptime_secs.is_finite() {
+        return None;
+    }
+    let elapsed_secs = (uptime_secs - (start_ticks as f64 / ticks_per_sec as f64)).max(0.);
+    Some(elapsed_secs * 1000.)
+}
+
+#[cfg(windows)]
+pub fn since_launch() -> f64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+    let mut created = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let mut exit = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let mut kernel = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let mut user = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let mut now = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    // SAFETY: all pointers reference stack `FILETIME` structs; `GetCurrentProcess` returns a pseudo-handle.
+    let ok = unsafe {
+        let ok = GetProcessTimes(GetCurrentProcess(), &raw mut created, &raw mut exit, &raw mut kernel, &raw mut user);
+        GetSystemTimeAsFileTime(&raw mut now);
+        ok
+    };
+    if ok == 0 {
+        return 0.;
+    }
+    filetime_elapsed_ms(created.dwLowDateTime, created.dwHighDateTime, now.dwLowDateTime, now.dwHighDateTime)
+}
+
+#[cfg(any(windows, test))]
+fn filetime_elapsed_ms(created_lo: u32, created_hi: u32, now_lo: u32, now_hi: u32) -> f64 {
+    let created = (u64::from(created_hi) << 32) | u64::from(created_lo);
+    let now = (u64::from(now_hi) << 32) | u64::from(now_lo);
+    // FILETIME ticks are 100-nanosecond intervals (10,000 ticks per millisecond).
+    now.saturating_sub(created) as f64 / 10_000.
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn since_launch() -> f64 {
     0.
 }
@@ -223,6 +303,7 @@ fn main() {
     app.on_reopen(|cx| workspace::come_back(cx, |_, _| {}));
     app.run(move |cx| {
         gpui_kit::init(cx);
+        cx.set_app_identity("dev.oxel.Oxel", "Oxel");
         #[cfg(feature = "driver")]
         if std::env::var_os("OXEL_CRASH").as_deref() == Some(std::ffi::OsStr::new("1")) {
             cx.spawn(async move |cx| {
@@ -310,5 +391,42 @@ mod tests {
             assert!(unknown_looks(&settings.theme).is_empty());
             assert_eq!(look(&settings, cx), Look::default());
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn xdg_config_home_is_respected_only_when_absolute() {
+        let home = PathBuf::from("/home/mona");
+        assert_eq!(
+            settings_path_with(None, Some("/etc/xdg-custom".into()), home.clone(), true),
+            PathBuf::from("/etc/xdg-custom/oxel/settings.toml")
+        );
+        assert_eq!(
+            settings_path_with(None, Some("relative/dir".into()), home.clone(), true),
+            PathBuf::from("/home/mona/.config/oxel/settings.toml")
+        );
+        assert_eq!(
+            settings_path_with(None, Some("".into()), home.clone(), true),
+            PathBuf::from("/home/mona/.config/oxel/settings.toml")
+        );
+        assert_eq!(
+            settings_path_with(Some("/tmp/oxel-test".into()), Some("/etc/xdg-custom".into()), home, true),
+            PathBuf::from("/tmp/oxel-test/settings.toml")
+        );
+    }
+
+    #[test]
+    fn linux_and_windows_launch_timing_helpers_handle_edge_cases() {
+        // Process name with spaces and nested parentheses; field 22 (`starttime`) is 1250 ticks at 100 Hz = 12.5 s.
+        let stat = "42 (my (oxel) app) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 1250 19";
+        let elapsed = parse_linux_since_launch(stat, "13.00 50.00", 100).unwrap();
+        assert!((elapsed - 500.).abs() < 1e-6, "{elapsed}");
+        assert_eq!(parse_linux_since_launch(stat, "10.00 50.00", 100), Some(0.));
+        assert_eq!(parse_linux_since_launch(stat, "13.00 50.00", 0), None);
+        assert_eq!(parse_linux_since_launch("bad", "13.00 50.00", 100), None);
+
+        // 250 ms = 2,500,000 ticks of 100 ns.
+        assert!((filetime_elapsed_ms(1_000, 0, 2_501_000, 0) - 250.).abs() < 1e-6);
+        assert_eq!(filetime_elapsed_ms(5_000, 1, 4_000, 1), 0.);
     }
 }
