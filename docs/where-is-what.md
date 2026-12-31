@@ -374,7 +374,7 @@ Methods of `Repo`, one file per subject. Most have no `//!` line, so:
 | `find.rs` | Searching the history by words, person, dates, path and in the changes, with results as they come. Its page is `views/src/local/find.rs` |
 | `maintain.rs` | The space a clone takes, `git gc` and the tasks of `git maintenance` that throw nothing away, commits that nothing names, closed stashes among them. Git's own waiting times can't be shortened by a setting |
 | `ask.rs` | A commit message from the user's own command: it gets the staged diff, runs only on a click, has a time limit, and nothing it started stays |
-| `process_group.rs`, `shell.rs` | Process groups on Unix, job objects on Windows, and shell selection for bisect and commit messages |
+| `process_group.rs`, `shell.rs` | Process groups on Unix, job objects on Windows, shell selection for bisect and commit messages, and the `ssh-keygen` that came with Git for Windows |
 | `hooks.rs` | Committing while the hooks' output is read, stopping it with everything a hook started, and putting back what it changed. A plain commit that fails because git's cleanup hid HEAD for a moment is tried once more |
 | `branches.rs` | Branches and tags |
 | `check_out.rs` | Checking something out although the `post-checkout` hook fails |

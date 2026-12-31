@@ -275,7 +275,7 @@ pub fn new_ssh_key(home: &Path, name: &str, comment: &str) -> Result<PublicKey> 
         #[cfg(windows)]
         std::fs::create_dir(&folder)?;
     }
-    let mut command = crate::run::quiet("ssh-keygen");
+    let mut command = crate::run::quiet(crate::shell::ssh_keygen());
     command.args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"]).arg(&path);
     // It would ask before it replaces a file, and gets no answer.
     let out = command.stdin(Stdio::null()).output().map_err(map_spawn_error)?;
@@ -291,7 +291,7 @@ pub fn try_ssh_key(key: &Path) -> Result<()> {
     if read_public(key).is_none() {
         return Err(GitError::InvalidInput(format!("{} isn't a public SSH key", key.display())));
     }
-    let mut command = crate::run::quiet("ssh-keygen");
+    let mut command = crate::run::quiet(crate::shell::ssh_keygen());
     command.args(["-Y", "sign", "-n", "git", "-f"]).arg(key);
     never_ask(&mut command);
     command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -348,7 +348,7 @@ fn public_key(line: &str, path: Option<&Path>) -> Option<PublicKey> {
     if !is_public_line(line) || line.contains(['\n', '\r']) {
         return None;
     }
-    let mut command = crate::run::quiet("ssh-keygen");
+    let mut command = crate::run::quiet(crate::shell::ssh_keygen());
     command.args(["-l", "-E", "sha256", "-f", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = command.spawn().ok()?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -360,6 +360,24 @@ fn public_key(line: &str, path: Option<&Path>) -> Option<PublicKey> {
     let comment = line.splitn(3, ' ').nth(2).unwrap_or_default().to_owned();
     Some(PublicKey { path: path.map(Path::to_owned), line: line.to_owned(), fingerprint, comment })
 }
+
+const NO_PINENTRY: &str = if cfg!(target_os = "macos") {
+    "GPG wanted to ask for the passphrase and has no window for it. Install pinentry-mac, or unlock the key in a \
+     terminal first."
+} else {
+    "GPG wanted to ask for the passphrase and has no window for it. Install a pinentry with a window, or unlock the \
+     key in a terminal first."
+};
+
+/// The `ssh-keygen` of Git for Windows doesn't reach the agent of Windows.
+const LOCKED_KEY: &str = if cfg!(target_os = "macos") {
+    "The SSH key has a passphrase, and nothing can ask for it here. Add the key to the agent first, with \
+     ssh-add --apple-use-keychain."
+} else if cfg!(windows) {
+    "The SSH key has a passphrase, and nothing can ask for it here. Choose a key without one."
+} else {
+    "The SSH key has a passphrase, and nothing can ask for it here. Add the key to the agent first, with ssh-add."
+};
 
 /// Why a commit couldn't be signed, if that is what git says there.
 pub(crate) fn signing_problem(said: &str) -> Option<&'static str> {
@@ -373,7 +391,8 @@ pub(crate) fn signing_problem(said: &str) -> Option<&'static str> {
     if !has("failed to write commit object") {
         return None;
     }
-    if has("cannot run ") || has("cannot exec ") {
+    // Git for Windows says "spawn".
+    if has("cannot run ") || has("cannot exec ") || has("cannot spawn ") {
         return Some(
             "The program that signs isn't on this computer, or not where git looks for it. Install GPG, or sign with an \
              SSH key.",
@@ -385,8 +404,7 @@ pub(crate) fn signing_problem(said: &str) -> Option<&'static str> {
         return Some(if has("no secret key") || has("secret key not available") {
             "GPG has no private key for the one that is set. Look at user.signingkey."
         } else if has("inappropriate ioctl") || has("no pinentry") || has("cannot open '/dev/tty'") {
-            "GPG wanted to ask for the passphrase and has no window for it. Install pinentry-mac, or unlock the key in \
-             a terminal first."
+            NO_PINENTRY
         } else if has("bad passphrase") {
             "The passphrase for the GPG key was wrong."
         } else if has("cancelled") || has("canceled") {
@@ -409,8 +427,7 @@ fn ssh_problem(said: &str) -> Option<&'static str> {
     } else if has("UNPROTECTED PRIVATE KEY") {
         "Other people on this computer can read the private key, so SSH refuses to use it. Allow only yourself to read it."
     } else if has("incorrect passphrase") {
-        "The SSH key has a passphrase, and nothing can ask for it here. Add the key to the agent first, with \
-         ssh-add --apple-use-keychain."
+        LOCKED_KEY
     } else if has("No private key found") {
         "Only the public half of the SSH key is here. The private one isn't beside it, nor in the SSH agent."
     } else if has("agent refused") || has("communication with agent failed") {
@@ -439,6 +456,9 @@ mod tests {
         assert!(gpg("gpg: signing failed: Operation cancelled").contains("canceled"));
         assert!(gpg("gpg: signing failed: Bad passphrase").contains("wrong"));
         assert!(gpg("something new").contains("couldn't sign"));
+        for missing in ["cannot run gpg: No such file or directory", "cannot spawn gpg: No such file or directory"] {
+            assert!(gpg(&format!("error: {missing}")).contains("isn't on this computer"));
+        }
         // Not about signing.
         assert_eq!(signing_problem("error: insufficient permission\nfatal: failed to write commit object"), None);
         assert_eq!(signing_problem("fix: gpg failed to sign the data"), None);

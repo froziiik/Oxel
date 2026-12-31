@@ -75,6 +75,31 @@ fn sh_from_program_files(roots: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
+/// The `ssh-keygen` that git signs with. Git for Windows brings its own and leaves it out of `PATH`, where Windows'
+/// may be missing.
+pub(crate) fn ssh_keygen() -> PathBuf {
+    #[cfg(windows)]
+    {
+        // Finding it can start git, and every key that is shown asks.
+        static FOUND: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        if let Some(found) = FOUND.get() {
+            return found.clone();
+        }
+        if let Some(program) = sh().ok().and_then(|shell| ssh_keygen_beside(&shell)) {
+            return FOUND.get_or_init(|| program).clone();
+        }
+    }
+    "ssh-keygen".into()
+}
+
+/// The shell is in `bin` or `usr/bin` of the Git folder, and the program only in the latter.
+#[cfg(any(windows, test))]
+fn ssh_keygen_beside(shell: &std::path::Path) -> Option<PathBuf> {
+    let folder = shell.parent()?;
+    let places = [folder.join("ssh-keygen.exe"), folder.parent()?.join("usr/bin/ssh-keygen.exe")];
+    places.into_iter().find(|program| program.is_file())
+}
+
 pub(crate) fn login() -> crate::Result<PathBuf> {
     #[cfg(unix)]
     if let Some(shell) = std::env::var_os("SHELL").filter(|s| !s.is_empty()) {
@@ -90,6 +115,18 @@ pub(crate) fn login() -> crate::Result<PathBuf> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_program_for_keys_is_the_one_that_came_with_git() {
+        let git = tempfile::tempdir().unwrap();
+        let program = git.path().join("usr/bin/ssh-keygen.exe");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        let (outer, inner) = (git.path().join("bin/sh.exe"), git.path().join("usr/bin/sh.exe"));
+        assert_eq!(ssh_keygen_beside(&outer), None);
+        fs::write(&program, b"").unwrap();
+        assert_eq!(ssh_keygen_beside(&outer).as_ref(), Some(&program));
+        assert_eq!(ssh_keygen_beside(&inner).as_ref(), Some(&program));
+    }
 
     #[test]
     fn windows_sh_fallbacks_find_shell_from_exec_path_and_program_files() {
