@@ -5,14 +5,16 @@
 //! checksum from there is ever opened. It isn't marked as a download as other files are, because the signature is the
 //! check, and a stronger one: GitHub or whoever gets into the account there can't make it.
 //!
-//! The new app waits next to the old one. When the user restarts, a small script waits for Oxel to end, swaps them and
-//! starts the new one. It puts the old one back if the new one doesn't get to its first window.
+//! The new app waits next to the old one. When the user restarts, the running app verifies the unpacked bundle again,
+//! hands its Keychain tokens to the new binary over a stdin pipe so `login.keychain-db` binds them to the new build's
+//! `cdhash`, and then a small script waits for Oxel to end, swaps them and starts the new one. It puts the old one back
+//! if the new one doesn't get to its first window.
 
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -20,12 +22,17 @@ use std::{
 
 use github::{
     ApiError, Client,
+    auth::Tokens,
     code::{Release, ReleaseAsset},
 };
 use sha2::{Digest, Sha256};
 use store::Change;
 
 use crate::{Engine, Inner};
+
+/// Passed to the unpacked update binary on macOS right before swapping so it can re-save Keychain
+/// items under its own `cdhash` Partition ID. Tokens arrive on stdin only.
+pub const ADOPT_KEYCHAIN_ARG: &str = "--adopt-keychain";
 
 /// The public half of the key that signs releases, in hex. `tools/make-signing-keys.sh` writes it.
 const KEY: &str = include_str!("../../../assets/update-key.pub");
@@ -35,6 +42,7 @@ const IDENTIFIER: &str = "dev.oxel.Oxel";
 /// The lists are tiny. Whatever is larger is something else.
 const SMALL: usize = 64 << 10;
 const TELL: Duration = Duration::from_millis(150);
+const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Update {
@@ -52,6 +60,7 @@ pub struct Prepared {
     pub version: String,
     app: PathBuf,
     new: PathBuf,
+    cdhash: String,
 }
 
 /// The app that a program belongs to.
@@ -218,8 +227,42 @@ fn beside(app: &Path, what: &str) -> PathBuf {
     app.with_file_name(format!(".Oxel-{what}.app"))
 }
 
+/// Extracts the strongest code-directory hash reported by `codesign -dvvv`.
+fn parse_cdhash(output: &str) -> Option<String> {
+    let valid = |value: &str| {
+        let value = value.trim();
+        (value.len() >= 40 && value.bytes().all(|b| b.is_ascii_hexdigit())).then(|| value.to_ascii_lowercase())
+    };
+    let full = output.lines().find_map(|line| line.strip_prefix("CandidateCDHashFull sha256=").and_then(valid));
+    full.or_else(|| output.lines().find_map(|line| line.strip_prefix("CDHash=").and_then(valid)))
+}
+
+/// Verifies that `bundle` is an intact, validly signed Oxel app and returns its `cdhash`.
+fn verify_bundle(bundle: &Path) -> Result<String, String> {
+    run("/usr/bin/codesign", &["--verify".as_ref(), "--strict".as_ref(), "--deep".as_ref(), bundle.as_ref()])?;
+    let info = bundle.join("Contents/Info.plist");
+    let words = ["-extract", "CFBundleIdentifier", "raw", "-o", "-"].map(std::ffi::OsStr::new);
+    let id = run("/usr/bin/plutil", &[&words[..], &[info.as_ref()]].concat())?;
+    if id != IDENTIFIER {
+        return Err(format!("the disk image has another app: {id}"));
+    }
+    let said = Command::new("/usr/bin/codesign")
+        .arg("-dvvv")
+        .arg(bundle)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !said.status.success() {
+        let why = String::from_utf8_lossy(&said.stderr);
+        return Err(format!("codesign: {}", why.lines().last().unwrap_or("failed")));
+    }
+    // `codesign -d` writes signature metadata to stderr.
+    let details = String::from_utf8_lossy(&said.stderr);
+    parse_cdhash(&details).ok_or_else(|| "codesign: missing CDHash".into())
+}
+
 /// Copies the app in a disk image next to the one that runs, and looks whether it is whole and really Oxel.
-fn unpack(image: &Path, app: &Path, folder: &Path) -> Result<PathBuf, String> {
+fn unpack(image: &Path, app: &Path, folder: &Path) -> Result<(PathBuf, String), String> {
     let mount = folder.join("image");
     std::fs::create_dir_all(&mount).map_err(|e| e.to_string())?;
     let flags = ["attach", "-quiet", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint"].map(std::ffi::OsStr::new);
@@ -229,16 +272,78 @@ fn unpack(image: &Path, app: &Path, folder: &Path) -> Result<PathBuf, String> {
     let _ = std::fs::remove_dir_all(&new);
     let check = || {
         run("/usr/bin/ditto", &[mounted.0.join("Oxel.app").as_ref(), new.as_ref()])?;
-        run("/usr/bin/codesign", &["--verify".as_ref(), "--strict".as_ref(), "--deep".as_ref(), new.as_ref()])?;
-        let info = new.join("Contents/Info.plist");
-        let words = ["-extract", "CFBundleIdentifier", "raw", "-o", "-"].map(std::ffi::OsStr::new);
-        let id = run("/usr/bin/plutil", &[&words[..], &[info.as_ref()]].concat())?;
-        if id == IDENTIFIER { Ok(()) } else { Err(format!("the disk image has another app: {id}")) }
+        verify_bundle(&new)
     };
-    check().inspect_err(|_| {
+    let cdhash = check().inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&new);
     })?;
-    Ok(new)
+    Ok((new, cdhash))
+}
+
+struct ChildGuard(Option<Child>);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Runs `program --adopt-keychain` with `payload` on stdin and waits up to `timeout`.
+fn run_adopt_helper(program: &Path, payload: &[u8], timeout: Duration) -> Result<(), String> {
+    let mut child = Command::new(program)
+        .arg(ADOPT_KEYCHAIN_ARG)
+        .env_remove("GPUI_KIT_DRIVER")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut stdin = child.stdin.take();
+    let mut guard = ChildGuard(Some(child));
+    if let Some(mut pipe) = stdin.take() {
+        pipe.write_all(payload).map_err(|e| e.to_string())?;
+        pipe.flush().map_err(|e| e.to_string())?;
+    }
+    let deadline = Instant::now() + timeout;
+    loop {
+        let status = guard
+            .0
+            .as_mut()
+            .ok_or_else(|| "helper exited unexpectedly".to_string())?
+            .try_wait()
+            .map_err(|e| e.to_string())?;
+        if let Some(status) = status {
+            guard.0 = None;
+            return if status.success() { Ok(()) } else { Err(format!("helper exited with {status}")) };
+        }
+        if Instant::now() >= deadline {
+            return Err("helper timed out".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Acquires the same per-account lock files that `Session::renew` uses, in sorted order.
+fn lock_accounts(lock_dir: &Path, accounts: &[u64]) -> Vec<File> {
+    if std::fs::create_dir_all(lock_dir).is_err() {
+        return vec![];
+    }
+    let mut ids = accounts.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut guards = Vec::with_capacity(ids.len());
+    for id in ids {
+        let path = lock_dir.join(format!("{id}.lock"));
+        if let Ok(file) = OpenOptions::new().create(true).truncate(false).write(true).open(path)
+            && file.lock().is_ok()
+        {
+            guards.push(file);
+        }
+    }
+    guards
 }
 
 /// Where the new version says that it got to its first window.
@@ -305,8 +410,8 @@ impl Inner {
         };
         let public = self.config.update_key.as_deref().unwrap_or(KEY);
         let image = load(&client, repo, release, version, public, folder.path(), &progress)?;
-        let new = unpack(&image, &app, folder.path())?;
-        Ok(Prepared { version: version.into(), app, new })
+        let (new, cdhash) = unpack(&image, &app, folder.path())?;
+        Ok(Prepared { version: version.into(), app, new, cdhash })
     }
 }
 
@@ -335,8 +440,61 @@ impl Engine {
         });
     }
 
+    /// Re-verifies the unpacked bundle and hands saved Keychain tokens to the new binary before swap,
+    /// so macOS `login.keychain-db` binds each item's Partition ID to the new build's `cdhash`.
+    fn handoff_keychain(&self, ready: &Prepared) -> std::io::Result<()> {
+        if !cfg!(target_os = "macos") {
+            return Ok(());
+        }
+        let cdhash = verify_bundle(&ready.new).map_err(std::io::Error::other)?;
+        if cdhash != ready.cdhash {
+            return Err(std::io::Error::other("the unpacked update changed before restart"));
+        }
+        if !self.inner.vault.is_system() {
+            return Ok(());
+        }
+        let Ok(mut accounts) = self.inner.vault.accounts() else {
+            return Ok(());
+        };
+        if accounts.is_empty() {
+            return Ok(());
+        }
+        accounts.sort_unstable();
+        accounts.dedup();
+        let _locks = lock_accounts(&self.inner.config.locks, &accounts);
+        let entries: Vec<(u64, Tokens)> =
+            accounts.into_iter().filter_map(|id| self.inner.vault.load(id).ok().flatten().map(|t| (id, t))).collect();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let Ok(mut payload) = serde_json::to_vec(&entries) else {
+            return Ok(());
+        };
+        let helper = ready.new.join("Contents/MacOS/oxel");
+        let adopted = run_adopt_helper(&helper, &payload, ADOPT_TIMEOUT);
+        payload.fill(0);
+        match adopted {
+            Ok(()) => report::log::line("Keychain handed off to update", &[]),
+            Err(_) => {
+                // Restore any entry the helper may have deleted before failing.
+                for (id, tokens) in &entries {
+                    if !matches!(self.inner.vault.load(*id), Ok(Some(_))) {
+                        let _ = self.inner.vault.delete(*id);
+                        let _ = self.inner.vault.save(*id, tokens);
+                    }
+                }
+                report::log::line("Keychain handoff failed", &[]);
+            }
+        }
+        Ok(())
+    }
+
     /// Swaps the versions once Oxel has ended. The caller ends it.
     pub fn swap_on_exit(&self, ready: &Prepared) -> std::io::Result<()> {
+        if let Err(err) = self.handoff_keychain(ready) {
+            self.inner.set_update(Update::Failed(err.to_string()));
+            return Err(err);
+        }
         let mut command = Command::new("/bin/sh");
         // The new one inherits everything else. This would end it at once.
         command.env_remove("GPUI_KIT_DRIVER");
@@ -402,5 +560,48 @@ mod tests {
         assert!(!fits(&release, "0.1.0-rc.1"));
         release.assets.push(asset(SIGNATURE));
         assert!(fits(&release, "0.1.0-rc.1") && !fits(&release, "0.1.0-rc.2"));
+    }
+
+    #[test]
+    fn parses_cdhash_from_codesign_output() {
+        let full = "4da7236671f12625e989984f7d1095bdc83934189f5e6d62d096c77fd19d7b35";
+        let short = "4da7236671f12625e989984f7d1095bdc8393418";
+        let details = format!(
+            "Executable=/Applications/Oxel.app/Contents/MacOS/oxel\n\
+             CandidateCDHash sha256={short}\n\
+             CandidateCDHashFull sha256={full}\n\
+             CDHash={short}\n"
+        );
+        assert_eq!(parse_cdhash(&details).as_deref(), Some(full));
+        assert_eq!(parse_cdhash(&format!("CDHash={}\n", short.to_uppercase())).as_deref(), Some(short));
+        assert_eq!(parse_cdhash("CDHash=too-short\n"), None);
+        assert_eq!(parse_cdhash("Identifier=dev.oxel.Oxel\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn adopt_helper_receives_payload_and_enforces_status_and_timeout() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let make_script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+
+        let out = dir.path().join("captured");
+        let ok = make_script("ok.sh", &format!("[ \"$1\" = \"{ADOPT_KEYCHAIN_ARG}\" ] && cat > \"{}\"", out.display()));
+        run_adopt_helper(&ok, b"[[1,{}]]", Duration::from_secs(5)).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"[[1,{}]]");
+
+        let fail = make_script("fail.sh", "exit 1");
+        assert!(run_adopt_helper(&fail, b"[]", Duration::from_secs(5)).is_err());
+
+        let slow = make_script("slow.sh", "sleep 30");
+        let started = Instant::now();
+        assert!(run_adopt_helper(&slow, b"[]", Duration::from_millis(120)).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

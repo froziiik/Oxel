@@ -205,10 +205,11 @@ The tag job needs all three systems to pass. `tools/release-packages.sh` checks 
 marks a prerelease. With the secrets `APPLE_CERTIFICATE` (a Developer ID Application certificate as .p12, in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_NOTARY_KEY` (.p8 in base64), `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER`, the Mac job signs and notarizes. Without them it signs ad hoc and warns. Run `tools/careful.sh sh tools/check-release.sh` to exercise the version and notes checks.
 
 **Signing without Apple.** `tools/make-signing-keys.sh FOLDER` makes a certificate of our own and the key for updates, once for all versions. With
-`--upload FOLDER` they become the secrets `OXEL_CERTIFICATE`, `OXEL_CERTIFICATE_PASSWORD` and `OXEL_UPDATE_KEY`. Gatekeeper doesn't know the certificate, but the
-Keychain takes every version signed with it for the same app. `tools/sign-sums.sh` signs `SHA256SUMS`, and `crates/sync/src/self_update.rs` installs only
-what that signature covers. Without the secrets a tag fails. Lose the keys, and installed copies can't update themselves any more.
-With a fake GitHub, `OXEL_UPDATE_KEY` is another public key (hex) to trust.
+`--upload FOLDER` they become the secrets `OXEL_CERTIFICATE`, `OXEL_CERTIFICATE_PASSWORD` and `OXEL_UPDATE_KEY`. Gatekeeper doesn't know the certificate, and
+without an Apple Team ID `login.keychain-db` still pins each item's Partition ID to the build's `cdhash`, so `crates/sync/src/self_update.rs` hands saved
+Keychain items to the verified new binary (`--adopt-keychain`) over a stdin pipe right before swapping. `tools/sign-sums.sh` signs `SHA256SUMS`, and
+`crates/sync/src/self_update.rs` installs only what that signature covers. Without the secrets a tag fails. Lose the keys, and installed copies can't update
+themselves any more. With a fake GitHub, `OXEL_UPDATE_KEY` is another public key (hex) to trust.
 
 `tools/release-mac.sh` does the Mac job's work on your own Mac, from the last commit and in a folder of its own. With `--draft` it also pushes the
 tag and makes the draft. It is a script because GitHub advises against runners of your own in public repositories.

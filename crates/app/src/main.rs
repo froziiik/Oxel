@@ -155,7 +155,40 @@ fn fake_github() -> Option<(String, Arc<dyn Vault>)> {
     Some((url, Arc::new(vault)))
 }
 
+/// Re-saves Keychain items under this build's own `cdhash` Partition ID during a macOS self-update.
+/// Tokens arrive on stdin from the running version and are never read from disk, env, or argv.
+#[cfg(target_os = "macos")]
+fn adopt_keychain() -> bool {
+    use std::io::Read;
+
+    if std::env::args_os().len() != 2 {
+        return false;
+    }
+    const MAX_BYTES: u64 = 1 << 20;
+    let mut bytes = Vec::new();
+    if std::io::stdin().take(MAX_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_BYTES {
+        bytes.fill(0);
+        return false;
+    }
+    let parsed: Result<Vec<(u64, Tokens)>, _> = serde_json::from_slice(&bytes);
+    bytes.fill(0);
+    let Ok(entries) = parsed else {
+        return false;
+    };
+    for (account, tokens) in entries {
+        if SystemVault.adopt(account, &tokens).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == sync::self_update::ADOPT_KEYCHAIN_ARG) {
+        std::process::exit(if adopt_keychain() { 0 } else { 1 });
+    }
+
     // `OXEL_HOME` moves the cache, for tests.
     let home = std::env::var_os("OXEL_HOME").map_or_else(default_home, PathBuf::from);
     report::crash::install(&home.join("crashes"), env!("CARGO_PKG_VERSION"), env!("OXEL_COMMIT"));
