@@ -74,6 +74,24 @@ fn square(id: &'static str, icon: Octicon, tip: &'static str, cx: &App) -> State
         .child(octicon(icon, p.fg_muted))
 }
 
+fn connection(icon: Octicon, tint: u32, text: String, wide: bool, cx: &App) -> impl IntoElement + use<> {
+    let p = cx.palette();
+    div()
+        .id("connection-status")
+        .role(Role::Status)
+        .aria_label(text.clone())
+        .flex()
+        .min_w(px(16.))
+        .max_w(px(if wide { 280. } else { 112. }))
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(color(p.fg_muted))
+        .child(octicon(icon, tint).flex_none())
+        .child(div().min_w_0().truncate().child(text.clone()))
+        .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+}
+
 impl Workspace {
     /// One line about the connection, only when there is something to say.
     fn trouble(&self, cx: &App) -> Option<(Octicon, u32, String)> {
@@ -268,17 +286,7 @@ impl Workspace {
     pub(super) fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = cx.palette();
         let wide = window.viewport_size().width > px(960.);
-        let trouble = self.trouble(cx).map(|(icon, tint, text)| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .text_size(px(12.))
-                .text_color(color(p.fg_muted))
-                .child(octicon(icon, tint))
-                .child(text)
-        });
+        let trouble = self.trouble(cx).map(|(icon, tint, text)| connection(icon, tint, text, wide, cx));
         let held = (self.held > 0).then(|| {
             let label = if self.held == 1 { "1 to send".into() } else { format!("{} to send", self.held) };
             Button::new("held")
@@ -386,6 +394,34 @@ impl Workspace {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+    #[gpui_kit::test]
+    fn long_connection_errors_leave_room_for_the_account_and_restart_buttons(cx: &mut TestAppContext) {
+        struct Header;
+        impl Render for Header {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .flex()
+                    .w(px(800.))
+                    .child(div().flex_none().w(px(580.)))
+                    .child(connection(
+                        Octicon::Alert,
+                        cx.palette().fg_attention,
+                        "Could not sync ".repeat(40),
+                        false,
+                        cx,
+                    ))
+                    .child(div().flex_none().size(px(32.)).debug_selector(|| "account".into()))
+            }
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            ui::theme::apply(ui::Look::default(), WindowAppearance::Light, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Header);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("account").unwrap().right() <= px(800.));
+    }
+
     #[test]
     fn shared_inbox_uses_the_offline_accounts_sync_time() {
         let inbox = super::super::first::inbox();
