@@ -30,7 +30,11 @@ zeroize = "1"
 tempfile = "3"
 
 [dev-dependencies]
+oxideav-avif = "0.0.22"
 testkit = { path = "../testkit" }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+oxideav-avif = "0.0.22"
 
 # The first picture of a video, which macOS makes.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -49,4 +53,5 @@ zbus = "5"
 
 [target.'cfg(windows)'.dependencies]
 jiff = "0.2.46"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Power", "Win32_UI_Shell"] }

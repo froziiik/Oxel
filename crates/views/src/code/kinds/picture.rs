@@ -117,7 +117,11 @@ pub fn read(path: &str, from: From) -> Shown {
             let bytes = contents.content.as_deref().and_then(render::files::decode).unwrap_or_default();
             let moves = Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
             let there = contents.download_url.filter(|_| moves || bytes.is_empty());
-            let picture = if there.is_some() { None } else { decode(&bytes) };
+            let picture = if there.is_some() {
+                None
+            } else {
+                decode(&bytes).or_else(|| decode(&sync::native::system_picture(&bytes)?))
+            };
             (picture.map(|p| (p, 1.)), there)
         }
     };
