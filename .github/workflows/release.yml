@@ -1,0 +1,385 @@
+name: Release
+
+# Packages and smoke-tests Oxel for all three platforms and drafts a GitHub release.
+# - A version tag (v1.2.3): verifies version/notes/licenses, builds packages (with macOS arm64
+#   and x86_64 in parallel), runs macOS performance checks, smoke-tests every package and drafts the release.
+# - By hand: builds and uploads packages for the selected platforms without creating a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Mac (perf checks, universal DMG)
+        type: boolean
+        default: true
+      linux:
+        description: Linux (Debian package and AppImage)
+        type: boolean
+        default: true
+      windows:
+        description: Windows (per-user installer)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel a tag release; isolate manual dispatches by run ID.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch'
+      && format('dispatch-{0}', github.run_id)
+      || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check version, tag, release notes and site links
+        run: |
+          sh tools/check-release.sh
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            expected="v$(sh tools/release-version.sh)"
+            if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $expected"
+              exit 1
+            fi
+            sh tools/release-notes.sh "$GITHUB_REF_NAME" >/dev/null
+          fi
+
+      - name: Licenses and the list of libraries
+        run: python3 -I tools/libraries.py --check
+
+  linux:
+    needs: [verify]
+    if: github.event_name == 'push' || inputs.linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-x11-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libasound2-dev \
+            libssl-dev \
+            libvulkan-dev \
+            cmake \
+            pkg-config \
+            clang \
+            desktop-file-utils \
+            imagemagick \
+            dpkg-dev \
+            squashfs-tools \
+            xvfb \
+            xauth \
+            mesa-vulkan-drivers
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-all-crates: "true"
+          cache-workspace-crates: "true"
+          cache-on-failure: "true"
+          key: release-linux
+
+      - name: Build Debian package and AppImage
+        run: |
+          cargo build --release --locked -p oxel -p testkit --bins
+          sh tools/package-deb.sh
+          sh tools/package-appimage.sh
+          sudo apt-get install -y ./dist/*.deb
+          xvfb-run -a python3 tools/smoke-package.py /usr/bin/oxel
+          # Exercise the runtime and payload without requiring a FUSE mount on the runner.
+          image="Oxel-$(sh tools/release-version.sh)-x86_64.AppImage"
+          deb="oxel_$(sh tools/release-version.sh --deb)_amd64.deb"
+          "dist/$image" --appimage-extract > /dev/null
+          xvfb-run -a python3 tools/smoke-package.py squashfs-root/AppRun
+          (cd dist && sha256sum -- "$deb" "$image" > linux.sha256)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oxel-linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/linux.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  mac-arm64:
+    needs: [verify]
+    if: github.event_name == 'push' || inputs.mac
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-all-crates: "true"
+          cache-workspace-crates: "true"
+          cache-on-failure: "true"
+          # The cache's own key leaves out the macOS version. This one keeps out what macOS 15 built.
+          key: release-macos-latest-arm64
+
+      - name: Build arm64 release
+        run: cargo build --release --locked -p oxel -p testkit --bins
+
+      - name: Launch time, page speed, memory with ten tabs
+        run: |
+          python3 tools/measure.py --demo --check
+          python3 tools/measure.py --large --check
+          python3 tools/measure.py --rounds 100 --check
+
+      - name: Upload arm64 binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-arm64-bins
+          path: |
+            target/release/oxel
+            target/release/demo
+          retention-days: 1
+          if-no-files-found: error
+
+  mac-x86_64:
+    needs: [verify]
+    if: github.event_name == 'push' || inputs.mac
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-all-crates: "true"
+          cache-workspace-crates: "true"
+          cache-on-failure: "true"
+          key: release-macos-latest-x86_64
+
+      - name: Build x86_64 release
+        run: cargo build --locked --release -p oxel --target x86_64-apple-darwin
+
+      - name: Upload x86_64 binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-x86_64-bin
+          path: target/x86_64-apple-darwin/release/oxel
+          retention-days: 1
+          if-no-files-found: error
+
+  mac:
+    needs: [mac-arm64, mac-x86_64]
+    if: github.event_name == 'push' || inputs.mac
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-arm64-bins
+          path: target/release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-x86_64-bin
+          path: target/x86_64-apple-darwin/release
+
+      - name: Combine universal executable
+        run: |
+          chmod +x target/release/oxel target/release/demo target/x86_64-apple-darwin/release/oxel
+          mkdir -p target/universal/release
+          lipo -create target/release/oxel target/x86_64-apple-darwin/release/oxel -output target/universal/release/oxel
+          # The file comes first: older versions of lipo take it for an architecture otherwise.
+          lipo target/universal/release/oxel -verify_arch arm64
+          lipo target/universal/release/oxel -verify_arch x86_64
+          # macOS draws the small, old window buttons for programs linked with an SDK before 26.
+          for arch in arm64 x86_64; do
+            sdk=$(vtool -arch "$arch" -show-build target/universal/release/oxel | awk '$1 == "sdk" {print $2}')
+            echo "$arch: macOS SDK $sdk"
+            [[ "${sdk%%.*}" -ge 26 ]] || { echo "::error::$arch was linked with macOS SDK ${sdk:-unknown}, but needs 26 or newer"; exit 1; }
+          done
+
+      # Signs with Apple's certificate if there is one, or else with our own (tools/make-signing-keys.sh).
+      # Without either the app is signed for nobody.
+      - name: Bundle DMG
+        env:
+          CARGO_TARGET_DIR: target/universal
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE || secrets.OXEL_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE && secrets.APPLE_CERTIFICATE_PASSWORD || secrets.OXEL_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            [[ "$GITHUB_REF" != refs/tags/v* ]] || { echo "::error::A release needs the certificate"; exit 1; }
+            echo "::warning::No certificate here. This DMG is signed ad hoc."
+            exec tools/bundle.sh
+          fi
+          trap 'rm -f "$RUNNER_TEMP/oxel.p12" "$RUNNER_TEMP/notary.p8"' EXIT
+          printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/oxel.p12"
+          if [ -n "$NOTARY_KEY" ]; then
+            printf %s "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+            export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
+          fi
+          tools/bundle-signed.sh "$RUNNER_TEMP/oxel.p12"
+
+      - name: Verify and checksum
+        working-directory: dist
+        run: |
+          hdiutil verify Oxel-*.dmg
+          mountpoint=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" Oxel-*.dmg
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          program="$mountpoint/Oxel.app/Contents/MacOS/oxel"
+          codesign --verify --strict --deep --all-architectures "$mountpoint/Oxel.app"
+          (cd .. && python3 tools/smoke-package.py "$program")
+          if [[ "$(uname -m)" == arm64 ]]; then
+            if /usr/bin/arch -x86_64 /usr/bin/true; then
+              (cd .. && python3 tools/smoke-package.py --arch x86_64 "$program")
+            else
+              echo "::warning::Rosetta unavailable. Test Intel startup before publishing."
+            fi
+          fi
+          shasum -a 256 Oxel-*.dmg > SHA256SUMS
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oxel-macos-dmg
+          path: |
+            dist/Oxel-*.dmg
+            dist/SHA256SUMS
+          retention-days: 7
+          if-no-files-found: error
+
+  windows:
+    needs: [verify]
+    if: github.event_name == 'push' || inputs.windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-all-crates: "true"
+          cache-workspace-crates: "true"
+          cache-on-failure: "true"
+          key: release-windows
+
+      - name: Build per-user installer
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p oxel -p testkit --bins
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq oxel | Select-Object -ExpandProperty version
+          if (!$version) { throw "Missing Oxel version" }
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $compiler "/DVersion=$version" tools/installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = (Get-Item dist/*.exe).FullName
+          $setup = Start-Process $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($setup.ExitCode) { exit $setup.ExitCode }
+          python tools/smoke-package.py "$env:LOCALAPPDATA\Programs\Oxel\oxel.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash dist/*.exe -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)"
+          } | Set-Content dist/windows.sha256 -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oxel-windows-installer
+          path: |
+            dist/*.exe
+            dist/windows.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: oxel-*
+          merge-multiple: true
+          path: packages
+      - name: Prepare draft for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OXEL_UPDATE_KEY: ${{ secrets.OXEL_UPDATE_KEY }}
+        run: |
+          sh tools/release-packages.sh packages
+          sh tools/sign-sums.sh packages/SHA256SUMS
+          files=(packages/*.dmg packages/*.exe packages/*.deb packages/*.AppImage packages/SHA256SUMS{,.sig})
+          # tools/release-mac.sh may have made the draft already, with the Mac's package only.
+          case "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)" in
+            true) gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber; exit ;;
+            false) echo "::error::$GITHUB_REF_NAME is published already, so its files stay as they are."; exit 1 ;;
+          esac
+          sh tools/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          flags=(--draft --verify-tag)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" --title "Oxel $GITHUB_REF_NAME" --notes-file notes.md "${files[@]}"

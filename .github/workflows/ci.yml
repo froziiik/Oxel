@@ -1,15 +1,13 @@
 name: CI
 
 # GitHub's standard runners are free for public repositories.
-# - A push to main: everything, once for all of its commits. A newer push stops the run before it.
-# - A version tag (v1.2.3): everything, then a draft of the release.
+# - A push to main: format, clippy and tests on Linux, macOS and Windows. A newer push stops the run before it.
 # - A pull request that is ready for review: Linux and Windows.
-# - By hand, before something big goes to main: the jobs that are ticked.
+# - By hand: the jobs that are ticked, isolated so they never cancel a push to main.
+# Release packaging and drafting live in release.yml so tags never cancel or skip main CI.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
-    # Doesn't count for tags.
     paths-ignore: ["**.md", "docs/**", "site/**"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -17,15 +15,15 @@ on:
   workflow_dispatch:
     inputs:
       mac:
-        description: Mac (tests, speed, DMG)
+        description: Mac (workspace tests)
         type: boolean
         default: true
       linux:
-        description: Linux (format, clippy, tests, Debian package and AppImage)
+        description: Linux (format, clippy, workspace tests)
         type: boolean
         default: false
       windows:
-        description: Windows (build, library tests, installer)
+        description: Windows (library, binary and git tests)
         type: boolean
         default: false
 
@@ -33,13 +31,12 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep v* tag runs from being cancelled, and isolate manual dispatches so they
-  # never cancel an in-progress push to main.
+  # Newer pushes to main or a PR replace earlier runs; manual dispatches stay isolated.
   group: >-
     ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch'
       && format('dispatch-{0}', github.run_id)
       || github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -47,49 +44,15 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  # Let a v* tag win over a main push for the same commit regardless of push order.
-  # Never checks out code and skips on pull_request so actions: write stays off forks.
-  gate:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: write
-    outputs:
-      run: ${{ steps.decide.outputs.run }}
-    steps:
-      - id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            ids=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-              -f head_sha="$GITHUB_SHA" -f event=push -f branch=main \
-              --jq '.workflow_runs[] | select(.status != "completed") | .id') || ids=""
-            for id in $ids; do
-              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
-            done
-            exit 0
-          fi
-          gh auth setup-git
-          if git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" 'refs/tags/v*' \
-            | awk -v sha="$GITHUB_SHA" '$1 == sha { found = 1 } END { exit !found }'; then
-            echo "A v* tag already points to $GITHUB_SHA; letting the tag run build and draft."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  check:
-    needs: [gate]
+  linux:
     if: >-
-      ${{ !cancelled()
-        && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true'))
-        && (github.event_name == 'push' || inputs.linux || (github.event_name == 'pull_request' && !github.event.pull_request.draft)) }}
+      ${{ github.event_name == 'push'
+        || inputs.linux
+        || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -111,11 +74,14 @@ jobs:
             libvulkan-dev \
             cmake \
             pkg-config \
-            clang
+            clang \
+            mold
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - uses: taiki-e/install-action@nextest
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -123,8 +89,9 @@ jobs:
           cache-all-crates: "true"
           cache-workspace-crates: "true"
           cache-on-failure: "true"
+          key: ci-linux-mold
 
-      - name: Check tag, release notes and Debian version
+      - name: Check version, release notes and site links
         run: sh tools/check-release.sh
 
       - name: Licenses and the list of libraries
@@ -137,50 +104,16 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
-
-      - name: Build Debian package and AppImage
-        if: github.event_name != 'pull_request'
-        run: |
-          sudo apt-get install -y --no-install-recommends desktop-file-utils imagemagick dpkg-dev squashfs-tools xvfb xauth mesa-vulkan-drivers
-          cargo build --release --locked -p oxel -p testkit --bins
-          sh tools/package-deb.sh
-          sh tools/package-appimage.sh
-          sudo apt-get install -y ./dist/*.deb
-          xvfb-run -a python3 tools/smoke-package.py /usr/bin/oxel
-          # Exercise the runtime and payload without requiring a FUSE mount on the runner.
-          image="Oxel-$(sh tools/release-version.sh)-x86_64.AppImage"
-          deb="oxel_$(sh tools/release-version.sh --deb)_amd64.deb"
-          "dist/$image" --appimage-extract > /dev/null
-          xvfb-run -a python3 tools/smoke-package.py squashfs-root/AppRun
-          (cd dist && sha256sum -- "$deb" "$image" > linux.sha256)
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
-        with:
-          name: oxel-linux
-          path: |
-            dist/*.deb
-            dist/*.AppImage
-            dist/linux.sha256
-          if-no-files-found: error
-          retention-days: 7
+        run: cargo nextest run --workspace --locked --no-fail-fast
 
   mac:
-    needs: [gate]
-    if: >-
-      ${{ !cancelled()
-        && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true'))
-        && (github.event_name == 'push' || inputs.mac) }}
+    if: github.event_name == 'push' || inputs.mac
     concurrency:
-      # Serialize non-tag macos-latest arm64 jobs to avoid runner capacity timeouts,
-      # while giving v* tags their own group so a pending tag build is never evicted.
-      group: >-
-        ${{ startsWith(github.ref, 'refs/tags/v')
-          && format('{0}-macos-latest-tag-{1}', github.workflow, github.run_id)
-          || format('{0}-macos-latest', github.workflow) }}
+      # Serialize manual and main macOS CI runs to avoid macos-latest capacity timeouts.
+      group: ${{ github.workflow }}-macos-latest
       cancel-in-progress: false
     runs-on: macos-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -191,104 +124,26 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: taiki-e/install-action@nextest
+
       - uses: Swatinem/rust-cache@v2
         with:
           # Cache compiled crates as well as the Cargo registry.
           cache-all-crates: "true"
           cache-workspace-crates: "true"
           cache-on-failure: "true"
-          # The cache's own key leaves out the macOS version. This one keeps out what macOS 15 built.
-          key: macos-latest
+          key: ci-macos-latest
 
       - name: Test
-        run: cargo test --workspace --locked
-
-      - name: Build release
-        run: cargo build --release --locked -p oxel -p testkit
-
-      - name: Launch time, page speed, memory with ten tabs
-        run: |
-          python3 tools/measure.py --demo --check
-          python3 tools/measure.py --large --check
-          python3 tools/measure.py --rounds 100 --check
-
-      - name: Build universal executable
-        run: |
-          rustup target add x86_64-apple-darwin
-          cargo build --locked --release -p oxel --target x86_64-apple-darwin
-          mkdir -p target/universal/release
-          lipo -create target/release/oxel target/x86_64-apple-darwin/release/oxel -output target/universal/release/oxel
-          # The file comes first: older versions of lipo take it for an architecture otherwise.
-          lipo target/universal/release/oxel -verify_arch arm64
-          lipo target/universal/release/oxel -verify_arch x86_64
-          # macOS draws the small, old window buttons for programs linked with an SDK before 26.
-          for arch in arm64 x86_64; do
-            sdk=$(vtool -arch "$arch" -show-build target/universal/release/oxel | awk '$1 == "sdk" {print $2}')
-            echo "$arch: macOS SDK $sdk"
-            [[ "${sdk%%.*}" -ge 26 ]] || { echo "::error::$arch was linked with macOS SDK ${sdk:-unknown}, but needs 26 or newer"; exit 1; }
-          done
-
-      # Signs with Apple's certificate if there is one, or else with our own (tools/make-signing-keys.sh).
-      # Without either the app is signed for nobody.
-      - name: Bundle DMG
-        env:
-          CARGO_TARGET_DIR: target/universal
-          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE || secrets.OXEL_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE && secrets.APPLE_CERTIFICATE_PASSWORD || secrets.OXEL_CERTIFICATE_PASSWORD }}
-          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
-          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
-        run: |
-          if [ -z "$CERTIFICATE" ]; then
-            [[ "$GITHUB_REF" != refs/tags/v* ]] || { echo "::error::A release needs the certificate"; exit 1; }
-            echo "::warning::No certificate here. This DMG is signed ad hoc."
-            exec tools/bundle.sh
-          fi
-          trap 'rm -f "$RUNNER_TEMP/oxel.p12" "$RUNNER_TEMP/notary.p8"' EXIT
-          printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/oxel.p12"
-          if [ -n "$NOTARY_KEY" ]; then
-            printf %s "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-            export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
-          fi
-          tools/bundle-signed.sh "$RUNNER_TEMP/oxel.p12"
-
-      - name: Verify and checksum
-        working-directory: dist
-        run: |
-          hdiutil verify Oxel-*.dmg
-          mountpoint=$(mktemp -d)
-          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" Oxel-*.dmg
-          trap 'hdiutil detach "$mountpoint"' EXIT
-          program="$mountpoint/Oxel.app/Contents/MacOS/oxel"
-          codesign --verify --strict --deep --all-architectures "$mountpoint/Oxel.app"
-          (cd .. && python3 tools/smoke-package.py "$program")
-          if [[ "$(uname -m)" == arm64 ]]; then
-            if /usr/bin/arch -x86_64 /usr/bin/true; then
-              (cd .. && python3 tools/smoke-package.py --arch x86_64 "$program")
-            else
-              echo "::warning::Rosetta unavailable. Test Intel startup before publishing."
-            fi
-          fi
-          shasum -a 256 Oxel-*.dmg > SHA256SUMS
-
-      - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: oxel-macos-dmg
-          path: |
-            dist/Oxel-*.dmg
-            dist/SHA256SUMS
-          retention-days: 7
-          if-no-files-found: error
+        run: cargo nextest run --workspace --locked --no-fail-fast
 
   windows:
-    needs: [gate]
     if: >-
-      ${{ !cancelled()
-        && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true'))
-        && (github.event_name == 'push' || inputs.windows || (github.event_name == 'pull_request' && !github.event.pull_request.draft)) }}
+      ${{ github.event_name == 'push'
+        || inputs.windows
+        || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -302,6 +157,7 @@ jobs:
           cache-all-crates: "true"
           cache-workspace-crates: "true"
           cache-on-failure: "true"
+          key: ci-windows
 
       # Only run portable integration suites here.
       - name: Build and test
@@ -309,70 +165,3 @@ jobs:
 
       - name: Git history, reflog and stash integration
         run: cargo test --locked -p git --test graph --test positions --test stashes
-
-      - name: Build per-user installer
-        if: github.event_name != 'pull_request'
-        shell: pwsh
-        run: |
-          cargo build --release --locked -p oxel -p testkit --bins
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
-            Where-Object name -eq oxel | Select-Object -ExpandProperty version
-          if (!$version) { throw "Missing Oxel version" }
-          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $compiler)) {
-            choco install innosetup --yes --no-progress
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          & $compiler "/DVersion=$version" tools/installer.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $installer = (Get-Item dist/*.exe).FullName
-          $setup = Start-Process $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
-          if ($setup.ExitCode) { exit $setup.ExitCode }
-          python tools/smoke-package.py "$env:LOCALAPPDATA\Programs\Oxel\oxel.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Get-FileHash dist/*.exe -Algorithm SHA256 | ForEach-Object {
-            "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)"
-          } | Set-Content dist/windows.sha256 -Encoding ascii
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
-        with:
-          name: oxel-windows-installer
-          path: |
-            dist/*.exe
-            dist/windows.sha256
-          if-no-files-found: error
-          retention-days: 7
-
-  draft:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [check, mac, windows]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: oxel-*
-          merge-multiple: true
-          path: packages
-      - name: Prepare draft for review
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OXEL_UPDATE_KEY: ${{ secrets.OXEL_UPDATE_KEY }}
-        run: |
-          sh tools/release-packages.sh packages
-          sh tools/sign-sums.sh packages/SHA256SUMS
-          files=(packages/*.dmg packages/*.exe packages/*.deb packages/*.AppImage packages/SHA256SUMS{,.sig})
-          # tools/release-mac.sh may have made the draft already, with the Mac's package only.
-          case "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)" in
-            true) gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber; exit ;;
-            false) echo "::error::$GITHUB_REF_NAME is published already, so its files stay as they are."; exit 1 ;;
-          esac
-          sh tools/release-notes.sh "$GITHUB_REF_NAME" > notes.md
-          flags=(--draft --verify-tag)
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" "${flags[@]}" --title "Oxel $GITHUB_REF_NAME" --notes-file notes.md "${files[@]}"

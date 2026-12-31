@@ -19,7 +19,8 @@ for f in $(find crates/views/src -name '*.rs' | sort); do echo "$f: $(grep -m1 '
 | `docs/` | These documents |
 | `tools/` | Scripts to run, measure, photograph and bundle the app. See [testing.md](testing.md#tools) |
 | `assets/` | `Info.plist`, the icon, entitlements |
-| `.github/workflows/ci.yml` | CI. It doesn't run on an ordinary push |
+| `.github/workflows/ci.yml` | CI: lint, clippy and tests on pushes to `main`, PRs and manual runs |
+| `.github/workflows/release.yml` | Release packaging, macOS performance checks, smoke tests and draft releases on `v*` tags and manual runs |
 | `FEATURES.md` | What is available, planned and not planned. Update it when a feature is done |
 | `rustfmt.toml` | Lines up to 120 characters |
 | `target/`, `dist/` | Build output, ignored by git |

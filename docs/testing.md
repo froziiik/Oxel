@@ -157,19 +157,20 @@ For the tools: `OXEL_POWER_SAVE=1` (or the file `/tmp/oxel-power-save`) makes `c
 
 ## CI
 
-`.github/workflows/ci.yml` runs on GitHub's standard runners, which are free for public repositories:
+CI and release packaging are split into two workflows on GitHub's standard runners, which are free for public repositories:
 
-- A push to `main` runs everything, once for all of its commits. A newer push stops the run before it. Changes to Markdown, `docs/` and `site/` alone don't count.
-- A version tag such as `v1.2.3` runs everything, then makes a draft of the release. If a `v*` tag and a `main` push point to the same commit, the tag run wins (a `gate` job skips or cancels the duplicate `main` run) and later pushes don't cancel a tag run. Push `main` and the tag together so `main` skips cleanly instead of getting cancelled (a cancelled `main` push turns the README CI badge red until the next push).
-- A pull request that is ready for review runs format, clippy and tests on Linux, plus library, binary and selected Git integration tests on Windows. Changes to Markdown and `docs/` alone don't.
-- By hand, with a choice of Mac, Linux and Windows. Manual runs use their own concurrency group so they don't cancel a push to `main`.
-- The Mac job serializes non-tag runs (`CI-macos-latest`, `cancel-in-progress: false`) so concurrent runs don't compete for GitHub's `macos-latest` arm64 runner capacity, while `v*` tags use their own group so a pending release build is never evicted.
+- **`.github/workflows/ci.yml` (CI):**
+  - A push to `main` runs version/license checks, format, clippy and tests on Linux (with `mold` and `cargo-nextest`), workspace tests on macOS (with `cargo-nextest`), and library, binary and selected Git integration tests on Windows. A newer push cancels the earlier run. Changes to Markdown, `docs/` and `site/` alone don't count.
+  - A pull request that is ready for review runs the Linux and Windows jobs. Changes to Markdown and `docs/` alone don't.
+  - By hand (`workflow_dispatch`), with a choice of Mac, Linux and Windows. Manual runs use their own concurrency group so they never cancel a push to `main`, and the Mac job serializes against `main` (`CI-macos-latest`, `cancel-in-progress: false`) to avoid runner capacity timeouts.
+  - Because `v*` tags don't trigger `ci.yml`, tagging a release never skips or cancels `main` CI, so the README CI badge always reflects `main`.
+- **`.github/workflows/release.yml` (Release):**
+  - A version tag such as `v1.2.3` runs a fast `verify` job (version, tag match, release notes, site/README links, licenses), then builds and smoke-tests packages for Linux, Windows and macOS (building `arm64` + `tools/measure.py` and `x86_64` in parallel before combining and signing the universal DMG), and creates or updates the draft release. Tag runs never cancel each other (`cancel-in-progress: false`).
+  - By hand (`workflow_dispatch`), with a choice of Mac, Linux and Windows, to build and upload packages and run macOS performance checks without creating a release.
 
-Manual runs upload packages for the selected systems and never create a release. The Mac job checks the native
-build for speed, then combines it with an Intel build for an ad hoc signed universal DMG. The Windows job uses
-Inno Setup 6 for a per-user x64 installer. Linux builds an amd64 Debian package and an x86_64 AppImage.
+The Mac release jobs check the native `arm64` build for speed (`tools/measure.py`) in parallel with the Intel (`x86_64`) build, then combine both slices into a signed universal DMG. The Windows job uses Inno Setup 6 for a per-user x64 installer. Linux builds an amd64 Debian package and an x86_64 AppImage.
 The AppImage combines the same payload with a checksum-pinned runtime. It uses host libraries.
-Windows also runs the graph, positions and stashes integration suites. Unix shell and permission fixtures remain excluded there.
+Windows CI runs the graph, positions and stashes integration suites. Unix shell and permission fixtures remain excluded there.
 
 Keep Git on PATH for the demo server, which creates local wiki repositories. For a Windows build on a
 non-Windows host, set `GPUI_SHADERS_DIR` to the folder containing the 16 `.cso` files from a Windows
