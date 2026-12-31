@@ -350,4 +350,5 @@ Opening an issue adds a fenced report to a local draft. The user reviews and sen
 At 512 KB the next line moves `logs/oxel.log` to `logs/oxel.old.log`, replacing the previous copy. Diagnostics copies up to
 64 KB of whole lines across both files. It asks for GitHub's limits only when opened.
 
-Code that catches panics on purpose runs in `crash::caught`. A crash outside of Rust, such as a signal, leaves no report.
+Code that catches panics on purpose runs in `crash::caught`. Outside of Rust, a fatal signal
+(`crash/signals.rs`) or an unhandled exception on Windows (`crash/windows.rs`) leaves a smaller report with the build, the system and its number.

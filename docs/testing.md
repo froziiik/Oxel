@@ -9,7 +9,7 @@
 tools/run.sh --release
 ```
 
-It builds, signs and starts the app. Always start it this way. An unsigned build makes macOS ask for Keychain access every time.
+It builds and starts the app, on Windows from Git Bash. On a Mac it signs it too, so always start it this way there: an unsigned build makes macOS ask for Keychain access every time.
 
 **With a real account, only read.** Try every change on the demo GitHub. `OXEL_READ_ONLY=1` blocks all changes to GitHub.
 
@@ -109,10 +109,10 @@ It ends after 40 seconds: `LIMIT=120` allows more.
 
 | Tool | What |
 |---|---|
-| `tools/run.sh [--release]` | Builds, signs and starts the app. `PRINT=1` only prints the program's path |
+| `tools/run.sh [--release]` | Builds and starts the app, and signs it on a Mac. `PRINT=1` only prints the program's path |
 | `tools/careful.sh COMMAND` | Runs a heavy command only while there are 6 GB of free disk. Exits with 75 otherwise |
 | `tools/shot.sh` | Drives the app and takes screenshots |
-| `tools/measure.py --demo --check` | Launch time, page speed, memory and idle CPU of a release build. `--check` fails above the limits |
+| `tools/measure.py --demo --check` | Launch time, page speed, memory and idle CPU of a release build, on all three systems. `--check` fails above the limits, which were set on Macs. Only `--offline` needs macOS |
 | `tools/measure.py --large --check` | Scrolls very long pages of the demo and prints how long their frames took |
 | `tools/measure.py --rounds 100 --check` | Changes the page 1,000 times and compares the memory with 100 changes |
 | `tools/libraries.py` | Writes `assets/libraries.txt`, the list of libraries under Help, and fails on a license that doesn't go with the GPL. Run it after `Cargo.lock` changed: CI fails with `--check` if the list is old |
@@ -160,7 +160,7 @@ For the tools: `OXEL_POWER_SAVE=1` (or the file `/tmp/oxel-power-save`) makes `c
 CI and release packaging are split into two workflows on GitHub's standard runners, which are free for public repositories:
 
 - **`.github/workflows/ci.yml` (CI):**
-  - A push to `main` runs version/license checks, format, clippy and tests on Linux (with `mold` and `cargo-nextest`), workspace tests on macOS (with `cargo-nextest`), and library, binary and selected Git integration tests on Windows. A newer push cancels the earlier run. Changes to Markdown, `docs/` and `site/` alone don't count.
+  - A push to `main` runs version/license checks, format, clippy and tests on Linux (with `mold` and `cargo-nextest`), workspace tests on macOS (with `cargo-nextest`), and clippy and workspace tests on Windows (with `cargo-nextest`). A newer push cancels the earlier run. Changes to Markdown, `docs/` and `site/` alone don't count.
   - A pull request that is ready for review runs the Linux and Windows jobs. Changes to Markdown and `docs/` alone don't.
   - By hand (`workflow_dispatch`), with a choice of Mac, Linux and Windows. Manual runs use their own concurrency group so they never cancel a push to `main`, and the Mac job serializes against `main` (`CI-macos-latest`, `cancel-in-progress: false`) to avoid runner capacity timeouts.
   - Because `v*` tags don't trigger `ci.yml`, tagging a release never skips or cancels `main` CI, so the README CI badge always reflects `main`.
@@ -170,7 +170,7 @@ CI and release packaging are split into two workflows on GitHub's standard runne
 
 The Mac release jobs check the native `arm64` build for speed (`tools/measure.py`) in parallel with the Intel (`x86_64`) build, then combine both slices into a signed universal DMG. The Windows job uses Inno Setup 6 for a per-user x64 installer. Linux builds an amd64 Debian package and an x86_64 AppImage.
 The AppImage combines the same payload with a checksum-pinned runtime. It uses host libraries.
-Windows CI runs the graph, positions and stashes integration suites. Unix shell and permission fixtures remain excluded there.
+Windows CI runs the whole workspace. Tests that need a Unix shell, permissions or file names Windows refuses are marked `#[cfg(unix)]`.
 
 Keep Git on PATH for the demo server, which creates local wiki repositories. For a Windows build on a
 non-Windows host, set `GPUI_SHADERS_DIR` to the folder containing the 16 `.cso` files from a Windows
@@ -193,7 +193,7 @@ during a write. Record platform, scaling, package checksum and failures. On Linu
 and a fresh process without one. On Windows check 125% and 150% scaling and Git for Windows.
 
 On Unix, fatal signals with default dispositions can leave a minimal local report containing the build,
-system and signal. Existing handlers, including stack overflow handlers, take precedence.
+system and signal. Existing handlers, including stack overflow handlers, take precedence. On Windows an unhandled exception leaves the same with its code.
 
 Use `0.1.0-dev.1` for development builds, `0.1.0-rc.1` for release candidates and `0.1.0` for stable releases.
 Increment the counter for each preview. Start at 1 when the target version or channel changes.

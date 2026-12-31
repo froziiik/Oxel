@@ -39,15 +39,15 @@ cache on your computer, so they open at once and stay readable offline. It's wri
 
 **[0.1.0-rc.5](https://github.com/froziiik/Oxel/releases/tag/v0.1.0-rc.5)** is the fifth preview for macOS, Windows and Linux. All builds are under [Releases](https://github.com/froziiik/Oxel/releases). Compare the SHA-256 of your file with its entry in `SHA256SUMS`.
 
-| System | Package | Preview limitations |
+| System | Package | Good to know |
 |---|---|---|
 | macOS 13 or later | Universal DMG for Apple silicon and Intel | Signed with our own certificate and not notarized by Apple, so the first start needs **Open Anyway** |
-| Windows x64 | Per-user installer | Experimental. No built-in video playback. Disabled Git hooks use a separate filename |
-| Linux x86_64 | Debian package or AppImage | Experimental. No built-in video playback. Global shortcuts require X11 |
+| Windows x64 | Per-user installer | Not signed, so SmartScreen may warn at the first start. Disabled Git hooks use a separate filename |
+| Linux x86_64 | Debian package or AppImage | Needs Vulkan. On Wayland, the global shortcut needs a desktop with the GlobalShortcuts portal |
 
-All builds need Git. Oxel announces updates. On the Mac it also installs them after a click, from 0.1.0-rc.2 on: only the first install needs **Open Anyway**. On Windows and Linux you install them yourself. Windows may show a SmartScreen warning for an unsigned installer.
+All builds need Git. Oxel announces updates and installs them after a click: on the Mac from 0.1.0-rc.2 on, where only the first install needs **Open Anyway**, and on Windows and with the AppImage from 0.1.0-rc.6 on. A newer Debian package you install yourself.
 
-Windows and Linux can show a still from a cached MP4, MOV or M4V file. Choose **Preview first frame** with FFmpeg on your PATH (a build with the `fd` protocol). Oxel passes a local file handle to FFmpeg. Use **Show in File Explorer** or **Show in Files** for playback in your own player.
+Videos and sound play inside Oxel. On Windows and Linux that covers H.264 video in MP4 and MOV files. For another video format, use **Show in File Explorer** or **Show in Files** and play it in your own player. HEIC pictures need macOS, or Windows with Microsoft's HEIF and HEVC extensions.
 
 On Linux, use a recent distribution with Vulkan support. The Debian package installs its declared dependencies. The AppImage uses the host's shared libraries and needs FUSE for mounting. Make the downloaded file executable before opening it. Without a Secret Service keyring, sign-ins stay in memory until exit. If you start a keyring later, restart Oxel to use it.
 
@@ -65,13 +65,13 @@ git clone https://github.com/froziiik/Oxel.git
 cd Oxel
 ```
 
-On a Mac, this builds the app, signs it for your computer and starts it:
+This builds the app and starts it. On a Mac it also signs it for your computer:
 
 ```bash
 tools/run.sh --release
 ```
 
-On Linux and Windows:
+On Windows, run it in Git Bash, or use Cargo directly:
 
 ```bash
 cargo run --release -p oxel
@@ -91,7 +91,7 @@ Then start Oxel in a second terminal, with a cache of its own:
 OXEL_HOME=/tmp/oxel-demo OXEL_GITHUB=http://127.0.0.1:4810 OXEL_FAKE_TOKENS=1:demo-1 tools/run.sh
 ```
 
-On Linux, put `cargo run -p oxel` in place of `tools/run.sh`. For Windows, in PowerShell:
+On Windows, in PowerShell:
 
 ```powershell
 $env:OXEL_HOME = "$env:TEMP\oxel-demo"

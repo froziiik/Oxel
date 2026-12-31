@@ -285,7 +285,7 @@ Folders with a page or more: `actions`, `agents`, `code`, `discussions`, `explor
   someone reads. The files ending in `checks.rs` are tests in a window, except `thread/checks.rs`.
 - **`code/`**: `folder.rs`, `file.rs` and `documents.rs` draw `CodePage`, `lines.rs` the lines, `kinds/` tables, notebooks, PDF, databases, sound, archives and pictures.
   Kinds that need all their bytes, and files over 1 MB, are loaded to disk first (`sync/src/whole.rs`), and PDF and HEIC are read by the
-  system (`sync/src/native.rs`). `ui/src/quick_look.rs` opens Quick Look. `render/src/files/fields.rs` finds what folds.
+  system on the Mac. `sync/src/native.rs` draws PDFs with `hayro` elsewhere, and asks Windows for HEIC. `ui/src/quick_look.rs` opens Quick Look. `render/src/files/fields.rs` finds what folds.
   `file.rs` also passes Mermaid, GeoJSON, TopoJSON, ASCII STL and Wavefront OBJ files to `document.rs` for local previews.
   `outline.rs` and `uses.rs` symbols, `about.rs` and `title.rs` what is around the files, `clone_search.rs` and `mac_results.rs` the search on this Mac.
 - **`project/`**: `model.rs`, `ops.rs` and `dates.rs` are pure functions, `table.rs`, `board.rs` and `roadmap.rs` the three layouts,
@@ -318,9 +318,9 @@ Folders with a page or more: `actions`, `agents`, `code`, `discussions`, `explor
 | `invitations.rs` | Invitations to repositories and organizations. Answers don't go through the outbox: `invitation:<account>:<which>` in the settings table says what was sent |
 | `notices.rs` | Finding what a notification is about by its title |
 | `places.rs` | The Downloads folder of each system |
-| `images.rs`, `video.rs`, `drawings.rs` | Pictures, first frames of videos, formulas and diagrams |
+| `images.rs`, `video.rs`, `drawings.rs` | Pictures, first frames of videos (AVFoundation on the Mac, `openh264` elsewhere), formulas and diagrams |
 | `transfers.rs` | Files of releases and artifacts, up and down |
-| `self_update.rs` | Loads a newer Oxel on the Mac, checks its signature and swaps the apps on a restart |
+| `self_update.rs` | Loads a newer Oxel, checks its signature and puts it in place on a restart: the app on the Mac, the installer on Windows, the AppImage on Linux. A Debian package is left alone |
 | `attachments.rs` | Pictures and videos in what the user writes |
 | `gh.rs` | The way through the user's `gh`, and who allowed it |
 | `live.rs` | `gh event listen` |
@@ -411,7 +411,7 @@ lines around), `compare.rs` (two versions of a document or table), `paths.rs` (C
 |---|---|
 | `lib.rs` | Everything other crates may use, also what is passed on from gpui-kit |
 | `theme/mod.rs` | `Look`, `cx.palette()`, applying a theme |
-| `fonts.rs` | Installed font discovery in the background, fixed-width detection and missing-font fallback. Linux reads font metadata in a temporary index so the renderer only holds the faces it uses |
+| `fonts.rs` | Installed font discovery in the background, fixed-width detection and missing-font fallback. Linux and Windows read font metadata in a temporary index so the renderer only holds the faces it uses |
 | `theme/accent.rs`, `mix.rs`, `schemes.rs` | The accent color, working out colors, themes that aren't GitHub's |
 | `theme/palettes.rs`, `icons.rs` | **Generated** by `tools/primer/generate.py`. Don't edit |
 | `button.rs`, `assets.rs` | Buttons in GitHub's sizes. `octicon`, `emblem`, `menu_item` |
