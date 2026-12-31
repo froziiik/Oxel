@@ -31,6 +31,8 @@ tempfile = "3"
 
 [dev-dependencies]
 hayro = "0.10.0"
+mp4 = "0.14"
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
 oxideav-avif = "0.0.22"
 testkit = { path = "../testkit" }
 
