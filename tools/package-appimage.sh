@@ -1,5 +1,6 @@
 #!/bin/sh
-# Reuse the Debian payload so both formats ship the same stripped executable.
+# Reuse the Debian payload so both formats ship the same stripped executable,
+# desktop entry, AppStream metainfo, and hicolor icons.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sh tools/release-version.sh)
