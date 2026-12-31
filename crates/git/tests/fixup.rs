@@ -30,7 +30,9 @@ fn world() -> (TempDir, Repo) {
     let folder = TempDir::new().expect("a folder");
     let dir = folder.path();
     git(dir, &["init", "-qb", "main"]);
-    for (key, value) in [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(dir, &["config", key, value]);
     }
     write(dir, "a.txt", "one\ntwo\nthree\nfour\nfive\n");

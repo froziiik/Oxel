@@ -38,7 +38,7 @@ fn commit(path: &Path, file: &str, text: &str) {
 
 fn exercise(conflict: bool, refuse: bool) {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     let remote = root.join("bare");
     let slug = remote.to_str().unwrap();
     let work = root.join("work");
@@ -117,7 +117,7 @@ fn resolve_and_continue() {
 fn a_rewritten_branch_below_is_not_replayed() {
     isolated(|| {
         let dir = TempDir::new().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let remote = root.join("bare");
         let slug = remote.to_str().unwrap();
         let work = root.join("work");

@@ -43,7 +43,7 @@ fn world() -> (World, [String; 3]) {
     // SAFETY: every test comes through here before it starts a program or reads the environment.
     ALLOW.call_once(|| unsafe { std::env::set_var("GIT_ALLOW_PROTOCOL", "file") });
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     for name in ["lib", "app"] {
         fs::create_dir(root.join(name)).unwrap();
         git(&root.join(name), &["init", "-qb", "main"]);

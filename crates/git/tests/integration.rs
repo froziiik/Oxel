@@ -40,6 +40,7 @@ fn init_repo() -> (TempDir, Repo) {
     git_cmd(dir.path(), &["config", "user.name", "Test Author"]);
     git_cmd(dir.path(), &["config", "user.email", "test@oxel.dev"]);
     git_cmd(dir.path(), &["config", "commit.gpgsign", "false"]);
+    git_cmd(dir.path(), &["config", "core.autocrlf", "false"]);
     let repo = Repo::open(dir.path()).expect("open repo");
     (dir, repo)
 }
@@ -77,8 +78,8 @@ fn status_renames_spaces_unicode_and_newline_names() {
     // Modify unicode file (unstaged)
     write_file(dir.path(), "café 日本語.txt", "unicode modified\n");
 
-    // Untracked file with newline in name
-    let nl_name = "line1\nline2.txt";
+    // Untracked file with newline in name, which Windows doesn't have
+    let nl_name = if cfg!(windows) { "line1 line2.txt" } else { "line1\nline2.txt" };
     write_file(dir.path(), nl_name, "newline file\n");
 
     let status = repo.status().unwrap();

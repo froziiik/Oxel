@@ -46,7 +46,7 @@ impl World {
 /// `a.txt` with ten lines, `b.txt`, `gone.txt` and `sub/[c].txt`, all committed.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [
         ("user.name", "Ann"),

@@ -30,6 +30,7 @@ zeroize = "1"
 tempfile = "3"
 
 [dev-dependencies]
+dunce = "1"
 hayro = "0.10.0"
 mp4 = "0.14"
 openh264 = { version = "0.9", default-features = false, features = ["source"] }

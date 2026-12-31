@@ -23,7 +23,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 fn empty() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [
         ("user.name", "Ann"),

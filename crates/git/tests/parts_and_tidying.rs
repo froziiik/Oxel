@@ -31,7 +31,7 @@ fn write(dir: &Path, file: &str, text: &str) {
 /// `server.git` with three commits on `main` and a branch `feature`, and `work`, a clone of it.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "--bare", "-b", "main", "server.git"]);
     // As on GitHub: without these a clone gets everything after all.
     git(&root.join("server.git"), &["config", "uploadpack.allowFilter", "true"]);

@@ -27,7 +27,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// `a.txt` is staged as "two" and is "three" on disk. `b.txt` is changed and not staged.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false")] {
         git(&work, &["config", key, value]);

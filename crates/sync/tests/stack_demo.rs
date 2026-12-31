@@ -26,7 +26,7 @@ fn until(mut done: impl FnMut() -> bool) {
 #[test]
 fn publish_resume_rebase_and_merge() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     if std::env::var_os("OXEL_STACK_DEMO_CHILD").is_none() {
         let output = Command::new(std::env::current_exe().unwrap())
             .env("HOME", &root)

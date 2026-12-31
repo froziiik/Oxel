@@ -41,7 +41,12 @@ impl World {
         let work = dir.path().join("work");
         fs::create_dir(&work).unwrap();
         git(&work, &["init", "-q", "-b", "main"]);
-        for (key, value) in [("user.name", "Mona"), ("user.email", "mona@example.com"), ("commit.gpgsign", "false")] {
+        for (key, value) in [
+            ("user.name", "Mona"),
+            ("user.email", "mona@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
             git(&work, &["config", key, value]);
         }
         let repo = Repo::open(&work).unwrap();
@@ -72,8 +77,16 @@ impl World {
 
     fn clone_to(&self, name: &str) -> PathBuf {
         let dest = self._dir.path().join(name);
-        git(self._dir.path(), &["clone", "-q", self.work.to_str().unwrap(), dest.to_str().unwrap()]);
-        for (key, value) in [("user.name", "Mona"), ("user.email", "mona@example.com"), ("commit.gpgsign", "false")] {
+        git(
+            self._dir.path(),
+            &["clone", "-q", "-c", "core.autocrlf=false", self.work.to_str().unwrap(), dest.to_str().unwrap()],
+        );
+        for (key, value) in [
+            ("user.name", "Mona"),
+            ("user.email", "mona@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
             git(&dest, &["config", key, value]);
         }
         dest

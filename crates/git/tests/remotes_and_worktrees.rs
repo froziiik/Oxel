@@ -29,7 +29,7 @@ fn commit(dir: &Path, file: &str, text: &str) {
 /// `server.git` with `main` and `feature`, `other` that somebody else works in, and `clone`.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "--bare", "-b", "main", "server.git"]);
     git(&root, &["clone", "-q", "server.git", "other"]);
     let other = root.join("other");
@@ -38,6 +38,7 @@ fn world() -> World {
     git(&other, &["push", "-q", "origin", "main", "main:feature"]);
     git(&root, &["clone", "-q", "server.git", "clone"]);
     let clone = root.join("clone");
+    git(&clone, &["config", "core.autocrlf", "false"]);
     git(&clone, &["config", "user.name", "Test"]);
     git(&clone, &["config", "user.email", "test@oxel.dev"]);
     World { repo: Repo::open(&clone).unwrap(), root, _dir: dir }

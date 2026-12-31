@@ -31,10 +31,12 @@ fn commit(work: &Path, text: &str) -> String {
 
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap().join("work");
+    let work = dunce::canonicalize(dir.path()).unwrap().join("work");
     fs::create_dir(&work).unwrap();
     git(&work, &["init", "-qb", "main"]);
-    for (key, value) in [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(&work, &["config", key, value]);
     }
     fs::write(work.join("a.txt"), "one").unwrap();
@@ -181,8 +183,10 @@ fn nothing_is_fetched_or_set_up() {
 #[test]
 fn the_space_shrinks_and_a_second_run_waits() {
     let w = world();
+    // Lines that hardly compress alone, so that packing them saves space wherever it is counted in whole files.
+    let lines: String = (1..500_u32).map(|n| format!("{}\n", n.wrapping_mul(2_654_435_761))).collect();
     for i in 0..20 {
-        commit(&w.work, &format!("text {i}\n").repeat(500));
+        commit(&w.work, &format!("text {i}\n{lines}"));
     }
     let before = w.repo.space().unwrap();
     assert!(before.loose >= 60 && before.packs == 0 && before.bytes > 0, "{before:?}");

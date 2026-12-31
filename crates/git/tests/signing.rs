@@ -35,11 +35,11 @@ fn world() -> World {
         (home, Mutex::new(()))
     });
     let turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-    let home = home.path().canonicalize().unwrap();
+    let home = dunce::canonicalize(home.path()).unwrap();
     let _ = fs::remove_dir_all(home.join(".ssh"));
     let _ = fs::remove_file(home.join("gitconfig"));
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     git(&work, &["config", "user.name", "Ann"]);
     git(&work, &["config", "user.email", "ann@oxel.dev"]);

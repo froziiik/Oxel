@@ -58,7 +58,9 @@ fn a_report_has_nothing_private() {
         }
         assert!(text.starts_with("Oxel 0.1.0 (abc1234)\n"), "{text}");
         assert!(text.contains("Page: Issue\n") && text.contains("Place: crates/report/tests/crash.rs:"), "{text}");
-        assert!(text.contains("a_report_has_nothing_private") && text.len() <= 16 << 10, "{text}");
+        // Windows only knows the names of functions with debug information, which CI builds without.
+        assert!(cfg!(windows) || text.contains("a_report_has_nothing_private"), "{text}");
+        assert!(text.contains("Functions, the last one first:\n") && text.len() <= 16 << 10, "{text}");
     }
     assert!(reports[0].text.contains("Message: The list has no row in front\n"));
     assert!(reports[3].text.contains("Message: called `Result::unwrap()` on an `Err` value (the rest is left out)"));

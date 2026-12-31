@@ -170,7 +170,7 @@ CI and release packaging are split into two workflows on GitHub's standard runne
 
 The Mac release jobs check the native `arm64` build for speed (`tools/measure.py`) in parallel with the Intel (`x86_64`) build, then combine both slices into a signed universal DMG. The Windows job uses Inno Setup 6 for a per-user x64 installer. Linux builds an amd64 Debian package and an x86_64 AppImage.
 The AppImage combines the same payload with a checksum-pinned runtime. It uses host libraries.
-Windows CI runs the whole workspace. Tests that need a Unix shell, permissions or file names Windows refuses are marked `#[cfg(unix)]`.
+Windows CI runs the whole workspace. Tests that need a Unix shell, permissions or file names Windows refuses are marked `#[cfg(unix)]`. Git for Windows ends lines with CRLF by default, so a test that compares whole files sets `core.autocrlf` to `false` in its repository, and takes real paths from `dunce::canonicalize`.
 
 Keep Git on PATH for the demo server, which creates local wiki repositories. For a Windows build on a
 non-Windows host, set `GPUI_SHADERS_DIR` to the folder containing the 16 `.cso` files from a Windows

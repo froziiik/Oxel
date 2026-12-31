@@ -32,7 +32,9 @@ fn world() -> (TempDir, Repo) {
     let folder = TempDir::new().expect("a folder");
     let dir = folder.path();
     git(dir, &["init", "-qb", "main"]);
-    for (key, value) in [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(dir, &["config", key, value]);
     }
     write(dir, "a.txt", "one\ntwo\nthree\nfour\nfive\n");
@@ -308,7 +310,9 @@ fn drop_middle_last_and_root() {
     let root_folder = TempDir::new().expect("folder");
     let rdir = root_folder.path();
     git(rdir, &["init", "-qb", "main"]);
-    for (k, v) in [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (k, v) in
+        [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(rdir, &["config", k, v]);
     }
     write(rdir, "one.txt", "1\n");
@@ -435,7 +439,9 @@ fn split_commit_and_root_with_special_names() {
     let root_folder = TempDir::new().expect("folder");
     let rdir = root_folder.path();
     git(rdir, &["init", "-qb", "main"]);
-    for (k, v) in [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (k, v) in
+        [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(rdir, &["config", k, v]);
     }
     write(rdir, "first file.txt", "1\n");
@@ -462,7 +468,9 @@ fn move_files_later_and_earlier() {
     let folder = TempDir::new().expect("folder");
     let dir = folder.path();
     git(dir, &["init", "-qb", "main"]);
-    for (k, v) in [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (k, v) in
+        [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(dir, &["config", k, v]);
     }
     write(dir, "x.txt", "x\n");

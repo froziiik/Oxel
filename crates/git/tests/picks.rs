@@ -47,7 +47,9 @@ impl World {
         let dir = TempDir::new().unwrap();
         let at = dir.path();
         git(at, &["init", "-q", "-b", "main"]);
-        for (key, value) in [("user.name", "T"), ("user.email", "t@oxel.dev"), ("commit.gpgsign", "false")] {
+        for (key, value) in
+            [("user.name", "T"), ("user.email", "t@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+        {
             git(at, &["config", key, value]);
         }
         for (key, value) in config {
