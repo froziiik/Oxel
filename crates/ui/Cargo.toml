@@ -14,8 +14,9 @@ serde_json.workspace = true
 # The version that gpui-kit has, for its grammars.
 tree-sitter = "0.27"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# Match the font metadata reader used by GPUI's cosmic-text backend.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# Match the font metadata reader used by GPUI's cosmic-text backend and avoid
+# mapping every installed font into GPUI on Windows.
 fontdb = "0.23"
 
 [target.'cfg(unix)'.dependencies]

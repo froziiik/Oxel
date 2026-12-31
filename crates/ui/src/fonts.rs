@@ -179,7 +179,7 @@ fn fixed_width_families(_text_system: &TextSystem, _names: &[String]) -> HashSet
     macos_monospace_families()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn fixed_width_families(_text_system: &TextSystem, _names: &[String]) -> HashSet<String> {
     // Resolving a family in GPUI keeps every face mapped for the rest of the
     // process. Use a short-lived metadata index instead of measuring glyphs.
@@ -187,11 +187,11 @@ fn fixed_width_families(_text_system: &TextSystem, _names: &[String]) -> HashSet
     db.load_system_fonts();
     db.faces()
         .filter(|face| face.monospaced)
-        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
         .collect()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn fixed_width_families(text_system: &TextSystem, names: &[String]) -> HashSet<String> {
     names
         .iter()
