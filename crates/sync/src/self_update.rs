@@ -1,21 +1,28 @@
-//! Replaces Oxel with a newer release, on the Mac.
+//! Replaces Oxel with a newer release on macOS, Windows, and Linux (AppImage).
 //!
 //! A release has `SHA256SUMS` and its signature, made with a key that only the release job has. Its public half is part of
-//! Oxel. The names in that list hold the version, so an old release can't pass for a new one. Only a disk image with a
-//! checksum from there is ever opened. It isn't marked as a download as other files are, because the signature is the
-//! check, and a stronger one: GitHub or whoever gets into the account there can't make it.
+//! Oxel. The names in that list hold the version, so an old release can't pass for a new one. Only a package with a
+//! checksum from there is ever opened or executed. It isn't marked as a download as other files are, because the signature
+//! is the check, and a stronger one: GitHub or whoever gets into the account there can't make it.
 //!
-//! The new app waits next to the old one. When the user restarts, the running app verifies the unpacked bundle again,
-//! hands its Keychain tokens to the new binary over a stdin pipe so `login.keychain-db` binds them to the new build's
-//! `cdhash`, and then a small script waits for Oxel to end, swaps them and starts the new one. It puts the old one back
-//! if the new one doesn't get to its first window.
+//! - **macOS:** The new `.app` waits next to the old one. On restart, the running app verifies the unpacked bundle again,
+//!   hands its Keychain tokens to the new binary over a stdin pipe so `login.keychain-db` binds them to the new build's
+//!   `cdhash`, and a small script waits for Oxel to end, swaps them, and starts the new one (rolling back if it doesn't
+//!   reach its first window).
+//! - **Windows:** The per-user Inno Setup installer (`Oxel-{version}-windows-x64.exe`) is downloaded and verified into
+//!   the update directory. On restart, its checksum is verified again and the installer is launched silently to upgrade
+//!   and relaunch Oxel.
+//! - **Linux AppImage:** When running from a writable `APPIMAGE`, the new `Oxel-{version}-x86_64.AppImage` is downloaded
+//!   and verified beside the current one, marked executable, and atomically swapped on exit with rollback via `say_started`.
+//!   Non-AppImage installs (such as `.deb`) return `None` from `place()` so the UI directs users to their package manager
+//!   or the release page.
 
 use std::{
     fs::{File, OpenOptions},
-    io::{BufWriter, Write},
+    io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -44,67 +51,173 @@ const SMALL: usize = 64 << 10;
 const TELL: Duration = Duration::from_millis(150);
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
+const WINDOWS_SILENT_ARGS: &[&str] =
+    &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    MacOs,
+    WindowsX64,
+    LinuxX64AppImage,
+}
+
+fn current_target() -> Option<Target> {
+    if cfg!(target_os = "macos") {
+        Some(Target::MacOs)
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some(Target::WindowsX64)
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some(Target::LinuxX64AppImage)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Update {
     #[default]
     None,
-    /// How much of the disk image is here, in percent.
+    /// How much of the update package is here, in percent.
     Loading(u64),
-    /// It waits next to this one for a restart.
+    /// It waits for a restart.
     Ready(Prepared),
     Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Prepared {
-    pub version: String,
-    app: PathBuf,
-    new: PathBuf,
-    cdhash: String,
+enum PreparedKind {
+    MacOs { app: PathBuf, new: PathBuf, cdhash: String },
+    Windows { installer: PathBuf, sha256: String },
+    LinuxAppImage { app: PathBuf, new: PathBuf, sha256: String },
 }
 
-/// The app that a program belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    pub version: String,
+    kind: PreparedKind,
+}
+
+/// The app that a program belongs to, on macOS.
 fn bundle_of(program: &Path) -> Option<PathBuf> {
     let app = program.parent()?.parent()?.parent()?;
     (app.extension()? == "app" && program.starts_with(app.join("Contents/MacOS"))).then(|| app.to_path_buf())
 }
 
-/// Where Oxel is, if it can be replaced there. Not on a disk image, not in the copy macOS runs from elsewhere while an
-/// app wasn't moved out of the downloads, and not in a folder that belongs to somebody else.
-pub fn place() -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
+fn same_path_case_insensitive(a: &Path, b: &Path) -> bool {
+    let mut a = a.components();
+    let mut b = b.components();
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(ca), Some(cb)) => {
+                let (Some(sa), Some(sb)) = (ca.as_os_str().to_str(), cb.as_os_str().to_str()) else {
+                    return false;
+                };
+                if !sa.eq_ignore_ascii_case(sb) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// The installed Windows executable, if `program` is a per-user `oxel.exe` installation.
+fn windows_install_of(program: &Path, local_app_data: Option<&Path>) -> Option<PathBuf> {
+    let name = program.file_name()?.to_str()?;
+    if !name.eq_ignore_ascii_case("oxel.exe") {
         return None;
     }
-    let app = bundle_of(&std::env::current_exe().ok()?)?;
-    let parent = app.parent()?;
-    let moved = app.components().any(|part| part.as_os_str() == "AppTranslocation");
-    (!moved && writable(parent) && writable(&app)).then_some(app)
+    let parent = program.parent()?;
+    let has_uninstaller = parent.join("unins000.exe").is_file();
+    let in_local_programs =
+        local_app_data.is_some_and(|dir| same_path_case_insensitive(parent, &dir.join("Programs").join("Oxel")));
+    (has_uninstaller || in_local_programs).then(|| program.to_path_buf())
+}
+
+/// The running AppImage path from the `APPIMAGE` environment variable, if it points to an existing file.
+fn appimage_of(env_value: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let raw = env_value.filter(|value| !value.is_empty())?;
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() || !std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    path.parent()?;
+    Some(path)
+}
+
+fn detect_place() -> Option<PathBuf> {
+    match current_target()? {
+        Target::MacOs => {
+            let app = bundle_of(&std::env::current_exe().ok()?)?;
+            let parent = app.parent()?;
+            let moved = app.components().any(|part| part.as_os_str() == "AppTranslocation");
+            (!moved && writable(parent) && writable(&app)).then_some(app)
+        }
+        Target::WindowsX64 => {
+            let exe = std::env::current_exe().ok()?;
+            let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+            let installed = windows_install_of(&exe, local_app_data.as_deref())?;
+            let parent = installed.parent()?;
+            writable(parent).then_some(installed)
+        }
+        Target::LinuxX64AppImage => {
+            let appimage = appimage_of(std::env::var_os("APPIMAGE").as_deref())?;
+            let parent = appimage.parent()?;
+            (writable(parent) && writable(&appimage)).then_some(appimage)
+        }
+    }
+}
+
+/// Where Oxel is, if it can be replaced there.
+///
+/// Cached for the lifetime of the process so UI renders never perform filesystem I/O.
+pub fn place() -> Option<PathBuf> {
+    static PLACE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PLACE.get_or_init(detect_place).clone()
 }
 
 #[cfg(unix)]
-fn writable(folder: &Path) -> bool {
+fn writable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else { return false };
+    let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
     // SAFETY: the path ends with a zero and lives through the call.
-    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+    unsafe { libc::access(cpath.as_ptr(), libc::W_OK) == 0 }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn writable(path: &Path) -> bool {
+    if path.is_dir() {
+        tempfile::Builder::new().prefix(".oxel-write-").tempfile_in(path).is_ok()
+    } else {
+        OpenOptions::new().write(true).open(path).is_ok()
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn writable(_: &Path) -> bool {
     false
 }
 
-fn image_name(version: &str) -> String {
-    format!("Oxel-{version}.dmg")
+fn asset_name_for(target: Target, version: &str) -> String {
+    match target {
+        Target::MacOs => format!("Oxel-{version}.dmg"),
+        Target::WindowsX64 => format!("Oxel-{version}-windows-x64.exe"),
+        Target::LinuxX64AppImage => format!("Oxel-{version}-x86_64.AppImage"),
+    }
 }
 
 fn asset<'a>(release: &'a Release, name: &str) -> Option<&'a ReleaseAsset> {
     release.assets.iter().find(|a| a.name == name)
 }
 
-/// Whether a release has what an update needs. The first ones have no signature.
+fn fits_for(release: &Release, version: &str, target: Target) -> bool {
+    [SUMS, SIGNATURE, &asset_name_for(target, version)].iter().all(|name| asset(release, name).is_some())
+}
+
+/// Whether a release has what an update needs for this platform.
 pub fn fits(release: &Release, version: &str) -> bool {
-    [SUMS, SIGNATURE, &image_name(version)].iter().all(|name| asset(release, name).is_some())
+    current_target().is_some_and(|target| fits_for(release, version, target))
 }
 
 fn key(hex: &str) -> Option<Vec<u8>> {
@@ -113,22 +226,28 @@ fn key(hex: &str) -> Option<Vec<u8>> {
     (0..64).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect()
 }
 
-/// The checksum of a version's disk image, if the list is really ours.
-fn signed_sum(sums: &[u8], signature: &[u8], public: &str, version: &str) -> Result<String, String> {
+/// The checksum of a version's package for `target`, if the list is really ours.
+fn signed_sum_for(
+    sums: &[u8],
+    signature: &[u8],
+    public: &str,
+    version: &str,
+    target: Target,
+) -> Result<String, String> {
     let ours = key(public).is_some_and(|key| {
         ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(sums, signature).is_ok()
     });
     if !ours {
         return Err("the update isn't signed by Oxel's developer".into());
     }
-    let wanted = image_name(version);
+    let wanted = asset_name_for(target, version);
     let list = std::str::from_utf8(sums).map_err(|_| "the list of checksums is unreadable")?;
     let mut found = list.lines().filter_map(|line| {
         let (sum, name) = line.split_once(char::is_whitespace)?;
         (name.trim_start().trim_start_matches('*') == wanted).then(|| sum.to_ascii_lowercase())
     });
     match (found.next(), found.next()) {
-        (Some(sum), None) if sum.len() == 64 => Ok(sum),
+        (Some(sum), None) if sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(sum),
         _ => Err("the signed list doesn't have this version".into()),
     }
 }
@@ -149,15 +268,15 @@ impl Write for Limited {
     }
 }
 
-/// Maximum allowed size of an update disk image (512 MiB).
-const MAX_DMG: u64 = 512 << 20;
+/// Maximum allowed size of an update package (512 MiB).
+const MAX_PACKAGE: u64 = 512 << 20;
 
 struct Hashed(BufWriter<File>, Sha256, u64);
 
 impl Write for Hashed {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.2.saturating_add(bytes.len() as u64) > MAX_DMG {
-            return Err(std::io::Error::other("the disk image is too large"));
+        if self.2.saturating_add(bytes.len() as u64) > MAX_PACKAGE {
+            return Err(std::io::Error::other("the update package is too large"));
         }
         let written = self.0.write(bytes)?;
         self.1.update(&bytes[..written]);
@@ -170,39 +289,62 @@ impl Write for Hashed {
     }
 }
 
-/// Loads the disk image of a release into `folder`, if its signature and checksum are right.
-fn load(
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 << 10];
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+struct PackageRef<'a> {
+    repo: &'a str,
+    release: &'a Release,
+    version: &'a str,
+    target: Target,
+}
+
+/// Loads the release package for `pkg` into `dest`, if its signature and checksum are right.
+/// Closes the file before returning so callers on Windows can rename it safely.
+fn load_for(
     client: &Client,
-    repo: &str,
-    release: &Release,
-    version: &str,
+    pkg: &PackageRef<'_>,
     public: &str,
-    folder: &Path,
+    dest: &Path,
     progress: &dyn Fn(u64) -> bool,
-) -> Result<PathBuf, String> {
-    let find = |name: &str| asset(release, name).ok_or_else(|| format!("the release has no {name}"));
-    let path = |asset: &ReleaseAsset| format!("/repos/{repo}/releases/assets/{}", asset.id);
+) -> Result<String, String> {
+    let find = |name: &str| asset(pkg.release, name).ok_or_else(|| format!("the release has no {name}"));
+    let path = |asset: &ReleaseAsset| format!("/repos/{}/releases/assets/{}", pkg.repo, asset.id);
     let small = |name: &str| {
         let mut to = Limited(vec![]);
         client.download_file(&path(find(name)?), &mut to, &|_| true).map_err(|e| e.to_string())?;
         Ok::<_, String>(to.0)
     };
-    let sum = signed_sum(&small(SUMS)?, &small(SIGNATURE)?, public, version)?;
-    let image = find(&image_name(version))?;
-    if image.size > MAX_DMG {
-        return Err("the disk image is too large".into());
+    let sum = signed_sum_for(&small(SUMS)?, &small(SIGNATURE)?, public, pkg.version, pkg.target)?;
+    let package = find(&asset_name_for(pkg.target, pkg.version))?;
+    if package.size > MAX_PACKAGE {
+        return Err("the update package is too large".into());
     }
-    let at = folder.join("Oxel.dmg");
-    let file = File::create(&at).map_err(|e| e.to_string())?;
-    let mut to = Hashed(BufWriter::new(file), Sha256::new(), 0);
-    let percent = |got: u64| progress((got.min(image.size) * 100).checked_div(image.size).unwrap_or(0));
-    client.download_file(&path(image), &mut to, &percent).map_err(|e| e.to_string())?;
-    to.flush().map_err(|e| e.to_string())?;
-    let got: String = to.1.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let got = {
+        let file = File::create(dest).map_err(|e| e.to_string())?;
+        let mut to = Hashed(BufWriter::new(file), Sha256::new(), 0);
+        let percent = |got: u64| progress((got.min(package.size) * 100).checked_div(package.size).unwrap_or(0));
+        client.download_file(&path(package), &mut to, &percent).map_err(|e| e.to_string())?;
+        to.flush().map_err(|e| e.to_string())?;
+        to.1.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
     if got != sum {
+        let _ = std::fs::remove_file(dest);
         return Err("the file has another checksum than the signed one".into());
     }
-    Ok(at)
+    Ok(sum)
 }
 
 fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
@@ -225,6 +367,22 @@ impl Drop for Mounted {
 
 fn beside(app: &Path, what: &str) -> PathBuf {
     app.with_file_name(format!(".Oxel-{what}.app"))
+}
+
+fn beside_appimage(app: &Path, what: &str) -> Option<PathBuf> {
+    let name = app.file_name()?.to_string_lossy();
+    Some(app.with_file_name(format!(".{name}.{what}")))
+}
+
+#[cfg(unix)]
+fn set_executable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
+}
+
+#[cfg(not(unix))]
+fn set_executable(_: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 /// Extracts the strongest code-directory hash reported by `codesign -dvvv`.
@@ -360,7 +518,7 @@ pub fn say_started(home: &Path) {
 }
 
 /// $1 Oxel's process, $2 the app, $3 the new one, $4 where the old one goes, $5 the mark of a start.
-const SWAP: &str = r#"
+const SWAP_MACOS: &str = r#"
 n=0
 while kill -0 "$1" 2>/dev/null; do
   n=$((n + 1)); [ "$n" -lt 1200 ] || exit 1
@@ -388,6 +546,54 @@ done
 rm -rf "$4"
 "#;
 
+/// $1 Oxel's process, $2 the current AppImage, $3 the new AppImage, $4 backup path, $5 the mark of a start.
+const SWAP_APPIMAGE: &str = r#"
+n=0
+while kill -0 "$1" 2>/dev/null; do
+  n=$((n + 1)); [ "$n" -lt 1200 ] || exit 1
+  sleep 0.1
+done
+rm -f "$4" "$5"
+unset APPIMAGE APPDIR OWD ARGV0
+ln -f "$2" "$4" 2>/dev/null || cp -p "$2" "$4" || { "$2" </dev/null >/dev/null 2>&1 & exit 1; }
+mv -f "$3" "$2" || { rm -f "$4"; "$2" </dev/null >/dev/null 2>&1 & exit 1; }
+"$2" </dev/null >/dev/null 2>&1 &
+new_pid=$!
+n=0
+while [ ! -e "$5" ]; do
+  n=$((n + 1))
+  if [ "$n" -gt 90 ]; then
+    if kill -0 "$new_pid" 2>/dev/null; then
+      rm -f "$4"
+      exit 0
+    fi
+    mv -f "$4" "$2"
+    "$2" </dev/null >/dev/null 2>&1 &
+    exit 1
+  fi
+  sleep 1
+done
+rm -f "$4"
+"#;
+
+fn cant_replace_message(target: Option<Target>) -> &'static str {
+    match target {
+        Some(Target::MacOs) => "Oxel can't be replaced where it is. Move it into Applications",
+        Some(Target::WindowsX64) => "Oxel can't be replaced where it is. Download the installer from the release page",
+        Some(Target::LinuxX64AppImage) | None => {
+            "Oxel can't be replaced here. Update through your package manager or download the release"
+        }
+    }
+}
+
+/// Replaces `dest` with `src`, removing any existing `dest` first so Windows renames succeed.
+fn replace_file(src: &Path, dest: &Path) -> Result<(), String> {
+    if cfg!(windows) && dest.exists() {
+        let _ = std::fs::remove_file(dest);
+    }
+    std::fs::rename(src, dest).map_err(|e| e.to_string())
+}
+
 impl Inner {
     fn set_update(&self, update: Update) {
         self.state().update = update;
@@ -395,11 +601,11 @@ impl Inner {
     }
 
     fn prepare(&self, account: u64, repo: &str, release: &Release, version: &str) -> Result<Prepared, String> {
-        let app = place().ok_or("Oxel can't be replaced where it is. Move it into Applications")?;
+        let target = current_target().ok_or_else(|| cant_replace_message(None))?;
+        let app = detect_place().ok_or_else(|| cant_replace_message(Some(target)))?;
         let client = self.client(account).ok_or_else(|| ApiError::SignedOut.to_string())?;
         let updates = self.config.home.join("update");
         std::fs::create_dir_all(&updates).map_err(|e| e.to_string())?;
-        let folder = tempfile::tempdir_in(&updates).map_err(|e| e.to_string())?;
         let told = std::cell::Cell::new(None::<Instant>);
         let progress = |percent: u64| {
             if told.get().is_none_or(|at| at.elapsed() >= TELL) {
@@ -409,9 +615,37 @@ impl Inner {
             !self.state().stop
         };
         let public = self.config.update_key.as_deref().unwrap_or(KEY);
-        let image = load(&client, repo, release, version, public, folder.path(), &progress)?;
-        let (new, cdhash) = unpack(&image, &app, folder.path())?;
-        Ok(Prepared { version: version.into(), app, new, cdhash })
+
+        let pkg = PackageRef { repo, release, version, target };
+
+        let kind = match target {
+            Target::MacOs => {
+                let folder = tempfile::tempdir_in(&updates).map_err(|e| e.to_string())?;
+                let image = folder.path().join("Oxel.dmg");
+                load_for(&client, &pkg, public, &image, &progress)?;
+                let (new, cdhash) = unpack(&image, &app, folder.path())?;
+                PreparedKind::MacOs { app, new, cdhash }
+            }
+            Target::WindowsX64 => {
+                let folder = tempfile::tempdir_in(&updates).map_err(|e| e.to_string())?;
+                let download = folder.path().join("Oxel-installer.exe");
+                let sha256 = load_for(&client, &pkg, public, &download, &progress)?;
+                let installer = updates.join("Oxel-update.exe");
+                replace_file(&download, &installer)?;
+                PreparedKind::Windows { installer, sha256 }
+            }
+            Target::LinuxX64AppImage => {
+                let parent = app.parent().ok_or("AppImage has no parent directory")?;
+                let folder = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+                let download = folder.path().join("Oxel.AppImage");
+                let sha256 = load_for(&client, &pkg, public, &download, &progress)?;
+                set_executable(&download)?;
+                let new = beside_appimage(&app, "new").ok_or("invalid AppImage filename")?;
+                replace_file(&download, &new)?;
+                PreparedKind::LinuxAppImage { app, new, sha256 }
+            }
+        };
+        Ok(Prepared { version: version.into(), kind })
     }
 }
 
@@ -420,7 +654,7 @@ impl Engine {
         self.inner.state().update.clone()
     }
 
-    /// Loads a release and puts it next to this version, for a restart.
+    /// Loads a release and stages it for a restart.
     pub fn load_update(&self, account: u64, repo: &str, release: Release, version: &str) {
         {
             let update = &mut self.inner.state().update;
@@ -442,12 +676,12 @@ impl Engine {
 
     /// Re-verifies the unpacked bundle and hands saved Keychain tokens to the new binary before swap,
     /// so macOS `login.keychain-db` binds each item's Partition ID to the new build's `cdhash`.
-    fn handoff_keychain(&self, ready: &Prepared) -> std::io::Result<()> {
+    fn handoff_keychain(&self, new: &Path, expected_cdhash: &str) -> std::io::Result<()> {
         if !cfg!(target_os = "macos") {
             return Ok(());
         }
-        let cdhash = verify_bundle(&ready.new).map_err(std::io::Error::other)?;
-        if cdhash != ready.cdhash {
+        let cdhash = verify_bundle(new).map_err(std::io::Error::other)?;
+        if cdhash != expected_cdhash {
             return Err(std::io::Error::other("the unpacked update changed before restart"));
         }
         if !self.inner.vault.is_system() {
@@ -470,7 +704,7 @@ impl Engine {
         let Ok(mut payload) = serde_json::to_vec(&entries) else {
             return Ok(());
         };
-        let helper = ready.new.join("Contents/MacOS/oxel");
+        let helper = new.join("Contents/MacOS/oxel");
         let adopted = run_adopt_helper(&helper, &payload, ADOPT_TIMEOUT);
         payload.fill(0);
         match adopted {
@@ -491,21 +725,67 @@ impl Engine {
 
     /// Swaps the versions once Oxel has ended. The caller ends it.
     pub fn swap_on_exit(&self, ready: &Prepared) -> std::io::Result<()> {
-        if let Err(err) = self.handoff_keychain(ready) {
+        let result = (|| -> std::io::Result<()> {
+            match &ready.kind {
+                PreparedKind::MacOs { app, new, cdhash } => {
+                    self.handoff_keychain(new, cdhash)?;
+                    let mut command = Command::new("/bin/sh");
+                    // The new one inherits everything else. This would end it at once.
+                    command.env_remove("GPUI_KIT_DRIVER");
+                    command.args(["-c", SWAP_MACOS, "oxel-update"]).arg(std::process::id().to_string());
+                    command.args([app, new, &beside(app, "old"), &started(self.home())]);
+                    if let Some(parent) = app.parent() {
+                        command.current_dir(parent);
+                    }
+                    #[cfg(unix)]
+                    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+                }
+                PreparedKind::Windows { installer, sha256 } => {
+                    let actual = sha256_file(installer).map_err(std::io::Error::other)?;
+                    if actual != *sha256 {
+                        return Err(std::io::Error::other("the downloaded installer changed before restart"));
+                    }
+                    let mut command = Command::new(installer);
+                    command.env_remove("GPUI_KIT_DRIVER");
+                    command.args(WINDOWS_SILENT_ARGS);
+                    #[cfg(windows)]
+                    {
+                        // CREATE_NEW_PROCESS_GROUP so the installer survives Oxel exiting.
+                        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+                        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NEW_PROCESS_GROUP);
+                    }
+                    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+                }
+                PreparedKind::LinuxAppImage { app, new, sha256 } => {
+                    let actual = sha256_file(new).map_err(std::io::Error::other)?;
+                    if actual != *sha256 {
+                        return Err(std::io::Error::other("the staged AppImage changed before restart"));
+                    }
+                    set_executable(new).map_err(std::io::Error::other)?;
+                    let mark = started(self.home());
+                    if let Some(dir) = mark.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    let old = beside_appimage(app, "old")
+                        .ok_or_else(|| std::io::Error::other("invalid AppImage filename"))?;
+                    let mut command = Command::new("/bin/sh");
+                    command.env_remove("GPUI_KIT_DRIVER");
+                    command.args(["-c", SWAP_APPIMAGE, "oxel-update"]).arg(std::process::id().to_string());
+                    command.args([app, new, &old, &mark]);
+                    if let Some(parent) = app.parent() {
+                        command.current_dir(parent);
+                    }
+                    #[cfg(unix)]
+                    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+                }
+            }
+        })();
+        if let Err(err) = &result {
             self.inner.set_update(Update::Failed(err.to_string()));
-            return Err(err);
         }
-        let mut command = Command::new("/bin/sh");
-        // The new one inherits everything else. This would end it at once.
-        command.env_remove("GPUI_KIT_DRIVER");
-        command.args(["-c", SWAP, "oxel-update"]).arg(std::process::id().to_string());
-        command.args([&ready.app, &ready.new, &beside(&ready.app, "old"), &started(self.home())]);
-        if let Some(parent) = ready.app.parent() {
-            command.current_dir(parent);
-        }
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+        result
     }
 }
 
@@ -523,21 +803,47 @@ mod tests {
 
     #[test]
     fn only_a_signed_list_with_this_version_counts() {
-        let sum = "ab".repeat(32);
-        let sums = format!("{sum}  Oxel-0.2.0.dmg\n{}  Oxel-0.2.0.exe\n", "cd".repeat(32));
+        let mac_sum = "ab".repeat(32);
+        let win_sum = "cd".repeat(32);
+        let linux_sum = "ef".repeat(32);
+        let sums = format!(
+            "{mac_sum}  Oxel-0.2.0.dmg\n\
+             {win_sum}  Oxel-0.2.0-windows-x64.exe\n\
+             {linux_sum}  Oxel-0.2.0-x86_64.AppImage\n"
+        );
         let (public, signature) = signed(&sums);
-        let ask = |sums: &str, signature: &[u8], public: &str, version: &str| {
-            signed_sum(sums.as_bytes(), signature, public, version)
+        let ask = |sums: &str, signature: &[u8], public: &str, version: &str, target: Target| {
+            signed_sum_for(sums.as_bytes(), signature, public, version, target)
         };
-        assert_eq!(ask(&sums, &signature, &public, "0.2.0"), Ok(sum));
-        assert!(ask(&sums, &signature, &public, "0.3.0").is_err(), "an old release under a new name");
-        assert!(ask(&sums.replace("ab", "ac"), &signature, &public, "0.2.0").is_err(), "a changed list");
-        assert!(ask(&sums, &signature, KEY, "0.2.0").is_err(), "another key");
-        assert!(ask(&sums, &[], &public, "0.2.0").is_err());
-        assert!(ask(&sums, &signature, "", "0.2.0").is_err());
+        assert_eq!(ask(&sums, &signature, &public, "0.2.0", Target::MacOs), Ok(mac_sum));
+        assert_eq!(ask(&sums, &signature, &public, "0.2.0", Target::WindowsX64), Ok(win_sum));
+        assert_eq!(ask(&sums, &signature, &public, "0.2.0", Target::LinuxX64AppImage), Ok(linux_sum));
+        assert!(ask(&sums, &signature, &public, "0.3.0", Target::MacOs).is_err(), "an old release under a new name");
+        assert!(
+            ask(&sums, &signature, &public, "0.3.0", Target::WindowsX64).is_err(),
+            "an old Windows release under a new name"
+        );
+        assert!(
+            ask(&sums, &signature, &public, "0.3.0", Target::LinuxX64AppImage).is_err(),
+            "an old Linux release under a new name"
+        );
+        assert!(ask(&sums.replace("ab", "ac"), &signature, &public, "0.2.0", Target::MacOs).is_err(), "a changed list");
+        assert!(ask(&sums, &signature, KEY, "0.2.0", Target::WindowsX64).is_err(), "another key");
+        assert!(ask(&sums, &[], &public, "0.2.0", Target::LinuxX64AppImage).is_err());
+        assert!(ask(&sums, &signature, "", "0.2.0", Target::MacOs).is_err());
         let twice = format!("{sums}{sums}");
         let (public, signature) = signed(&twice);
-        assert!(ask(&twice, &signature, &public, "0.2.0").is_err(), "which of the two?");
+        assert!(ask(&twice, &signature, &public, "0.2.0", Target::MacOs).is_err(), "which of the two?");
+        assert!(ask(&twice, &signature, &public, "0.2.0", Target::WindowsX64).is_err());
+        assert!(ask(&twice, &signature, &public, "0.2.0", Target::LinuxX64AppImage).is_err());
+    }
+
+    #[test]
+    fn non_hex_checksum_is_rejected() {
+        let bad_sum = "zz".repeat(32);
+        let sums = format!("{bad_sum}  Oxel-0.2.0-windows-x64.exe\n");
+        let (public, signature) = signed(&sums);
+        assert!(signed_sum_for(sums.as_bytes(), &signature, &public, "0.2.0", Target::WindowsX64).is_err());
     }
 
     #[test]
@@ -554,12 +860,90 @@ mod tests {
     }
 
     #[test]
-    fn a_release_without_a_signature_does_not_fit() {
+    fn windows_install_detection_requires_per_user_oxel_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("Local");
+        let default_dir = local.join("Programs").join("Oxel");
+        std::fs::create_dir_all(&default_dir).unwrap();
+        let default_exe = default_dir.join("oxel.exe");
+        std::fs::write(&default_exe, b"exe").unwrap();
+
+        assert_eq!(windows_install_of(&default_exe, Some(&local)), Some(default_exe.clone()));
+
+        // Custom per-user install folder with Inno Setup uninstaller.
+        let custom_dir = dir.path().join("CustomOxel");
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let custom_exe = custom_dir.join("Oxel.exe");
+        std::fs::write(&custom_exe, b"exe").unwrap();
+        assert_eq!(windows_install_of(&custom_exe, Some(&local)), None);
+        std::fs::write(custom_dir.join("unins000.exe"), b"unins").unwrap();
+        assert_eq!(windows_install_of(&custom_exe, Some(&local)), Some(custom_exe));
+
+        // Dev build in target/release is not detected.
+        let dev_exe = dir.path().join("target").join("release").join("oxel.exe");
+        assert_eq!(windows_install_of(&dev_exe, Some(&local)), None);
+
+        // Wrong binary name is not detected.
+        let other = default_dir.join("other.exe");
+        assert_eq!(windows_install_of(&other, Some(&local)), None);
+    }
+
+    #[test]
+    fn appimage_detection_checks_env_and_file_existence() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("Oxel-0.2.0-x86_64.AppImage");
+        std::fs::write(&image, b"appimage").unwrap();
+
+        assert_eq!(appimage_of(None), None);
+        assert_eq!(appimage_of(Some(std::ffi::OsStr::new(""))), None);
+        assert_eq!(appimage_of(Some(std::ffi::OsStr::new("relative/Oxel.AppImage"))), None);
+        assert_eq!(appimage_of(Some(dir.path().as_os_str())), None);
+        assert_eq!(appimage_of(Some(dir.path().join("missing.AppImage").as_os_str())), None);
+        assert_eq!(appimage_of(Some(image.as_os_str())), Some(image.clone()));
+        assert_eq!(beside_appimage(&image, "new"), Some(dir.path().join(".Oxel-0.2.0-x86_64.AppImage.new")));
+        assert_eq!(beside_appimage(&image, "old"), Some(dir.path().join(".Oxel-0.2.0-x86_64.AppImage.old")));
+    }
+
+    #[test]
+    fn a_release_fits_each_platform_only_with_its_asset_and_signature() {
         let asset = |name: &str| ReleaseAsset { name: name.into(), ..Default::default() };
-        let mut release = Release { assets: vec![asset("Oxel-0.1.0-rc.1.dmg"), asset(SUMS)], ..Default::default() };
-        assert!(!fits(&release, "0.1.0-rc.1"));
+        let mut release = Release {
+            assets: vec![
+                asset("Oxel-0.1.0-rc.1.dmg"),
+                asset("Oxel-0.1.0-rc.1-windows-x64.exe"),
+                asset("Oxel-0.1.0-rc.1-x86_64.AppImage"),
+                asset(SUMS),
+            ],
+            ..Default::default()
+        };
+        assert!(!fits_for(&release, "0.1.0-rc.1", Target::MacOs));
+        assert!(!fits_for(&release, "0.1.0-rc.1", Target::WindowsX64));
+        assert!(!fits_for(&release, "0.1.0-rc.1", Target::LinuxX64AppImage));
+
         release.assets.push(asset(SIGNATURE));
-        assert!(fits(&release, "0.1.0-rc.1") && !fits(&release, "0.1.0-rc.2"));
+        assert!(fits_for(&release, "0.1.0-rc.1", Target::MacOs));
+        assert!(fits_for(&release, "0.1.0-rc.1", Target::WindowsX64));
+        assert!(fits_for(&release, "0.1.0-rc.1", Target::LinuxX64AppImage));
+        assert!(!fits_for(&release, "0.1.0-rc.2", Target::MacOs));
+        assert!(!fits_for(&release, "0.1.0-rc.2", Target::WindowsX64));
+        assert!(!fits_for(&release, "0.1.0-rc.2", Target::LinuxX64AppImage));
+    }
+
+    #[test]
+    fn cant_replace_messages_match_platform() {
+        assert!(cant_replace_message(Some(Target::MacOs)).contains("Applications"));
+        assert!(!cant_replace_message(Some(Target::WindowsX64)).contains("Applications"));
+        assert!(!cant_replace_message(Some(Target::LinuxX64AppImage)).contains("Applications"));
+        assert!(!cant_replace_message(None).contains("Applications"));
+    }
+
+    #[test]
+    fn sha256_file_matches_known_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.bin");
+        std::fs::write(&file, b"oxel-update").unwrap();
+        let expected: String = Sha256::digest(b"oxel-update").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(sha256_file(&file).unwrap(), expected);
     }
 
     #[test]
@@ -603,5 +987,57 @@ mod tests {
         let started = Instant::now();
         assert!(run_adopt_helper(&slow, b"[]", Duration::from_millis(120)).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writable_checks_permissions_on_files_and_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Oxel.AppImage");
+        std::fs::write(&file, b"appimage").unwrap();
+        assert!(writable(dir.path()));
+        assert!(writable(&file));
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Root ignores mode bits, so only assert non-writable when not running as uid 0.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!writable(&file));
+        }
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn appimage_swap_script_replaces_binary_and_cleans_backup_on_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Oxel.AppImage");
+        let new = dir.path().join(".Oxel.AppImage.new");
+        let old = dir.path().join(".Oxel.AppImage.old");
+        let mark = dir.path().join("started");
+        let ran = dir.path().join("ran");
+
+        std::fs::write(&app, "#!/bin/sh\necho old\n").unwrap();
+        set_executable(&app).unwrap();
+        std::fs::write(&new, format!("#!/bin/sh\necho new > \"{}\"\ntouch \"{}\"\n", ran.display(), mark.display()))
+            .unwrap();
+        set_executable(&new).unwrap();
+
+        // Spawn a short-lived dummy process for the script to wait on.
+        let mut dummy = Command::new("/bin/sh").args(["-c", "exit 0"]).spawn().unwrap();
+        let dummy_pid = dummy.id();
+        let _ = dummy.wait();
+
+        let status = Command::new("/bin/sh")
+            .args(["-c", SWAP_APPIMAGE, "oxel-update"])
+            .arg(dummy_pid.to_string())
+            .args([&app, &new, &old, &mark])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read_to_string(&ran).unwrap().trim(), "new");
+        assert!(!old.exists(), "backup should be removed after successful start");
+        assert!(!new.exists(), "staged file should have been moved into place");
     }
 }

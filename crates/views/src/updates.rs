@@ -1,7 +1,7 @@
 //! Looks for a newer Oxel among its releases on GitHub, about once a day.
 //!
-//! On the Mac it can also replace itself with one, once the user clicks: see `sync::self_update`. Elsewhere, and
-//! where that doesn't work, it leads to the release.
+//! On macOS, Windows, and Linux AppImage it can also replace itself with one, once the user clicks: see
+//! `sync::self_update`. Elsewhere (such as `.deb` installs), and where that doesn't work, it leads to the release.
 
 use std::time::Duration;
 
@@ -169,6 +169,8 @@ fn show_update_dialog(account: u64, release: Release, version: String, window: &
     let title = format!("Oxel {version} is available");
     let description = if can_replace {
         format!("You have Oxel {VERSION}. Download and install {version} now?")
+    } else if cfg!(target_os = "linux") {
+        format!("You have Oxel {VERSION}. Update through your package manager or open the release notes for {version}?")
     } else {
         format!("You have Oxel {VERSION}. Open the release notes for {version}?")
     };
