@@ -6934,8 +6934,10 @@ dependencies = [
 name = "oxel"
 version = "0.1.0-rc.5"
 dependencies = [
+ "ashpd 0.13.13",
  "async-channel",
  "embed-resource",
+ "futures-util",
  "github",
  "global-hotkey",
  "gpui-kit",

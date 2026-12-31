@@ -46,12 +46,13 @@ pub use rich_text::{OnLink, OnPoint, Pointing, RichText, hand_over_text};
 pub use symbols::{Symbol, SymbolKind, has_symbols, symbols, symbols_around};
 pub use theme::{Accent, ActiveLook, Look, Palette, color};
 
-/// The global-hotkey Linux backend requires a native X11 session.
+/// Whether global shortcuts are supported in this desktop session.
+/// On Linux, X11 uses `global-hotkey` and Wayland uses the XDG GlobalShortcuts portal.
 pub fn global_shortcut_available() -> bool {
     !cfg!(target_os = "linux")
-        || (std::env::var_os("DISPLAY").is_some()
-            && std::env::var_os("WAYLAND_DISPLAY").is_none()
-            && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland"))
+        || std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var_os("DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
 }
 
 pub fn copy_text(text: String, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
