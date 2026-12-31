@@ -94,8 +94,10 @@ fn dialog_without_user_scope_explains_permission_and_dispatches_sign_in(cx: &mut
     cx.run_until_parked();
 
     // Without `user` scope, engine reports false and dialog renders the permission prompt.
-    let has = window.update(cx, |_, _, cx| hub(cx).read(cx).engine.has_scope(ACCOUNT, SCOPE));
-    assert_eq!(has.unwrap(), Some(false));
+    // It answers `None` for a moment whenever a request holds the session.
+    crate::code::testing::until(cx, "the missing permission", |cx| {
+        cx.update(|cx| hub(cx).read(cx).engine.has_scope(ACCOUNT, SCOPE) == Some(false))
+    });
 
     // Clicking "Sign in again" dispatches `SignInAgain` requesting the `user` scope.
     window

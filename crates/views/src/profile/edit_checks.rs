@@ -203,9 +203,12 @@ fn missing_user_scope_shows_permission_and_blocks_save(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let page = page_ref.lock().unwrap().clone().unwrap();
 
+    // `None` for a moment whenever a request holds the session.
+    crate::code::testing::until(cx, "the missing permission", |cx| {
+        cx.update(|cx| hub(cx).read(cx).engine.has_scope(ACCOUNT, SCOPE) == Some(false))
+    });
     window
         .update(cx, |_, window, cx| {
-            assert_eq!(hub(cx).read(cx).engine.has_scope(ACCOUNT, SCOPE), Some(false));
             page.update(cx, |p, cx| p.start_editing(window, cx));
             let editor = page.read(cx).editing.clone().expect("editor should open");
             assert!(!editor.update(cx, |e, cx| e.save(cx)));

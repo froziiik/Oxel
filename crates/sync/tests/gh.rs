@@ -216,7 +216,15 @@ fn extra_permissions_are_asked_for_and_kept() {
         until("the new sign-in", || world.engine.has_scope(1, "gist") == Some(true));
         world.engine.extra_scopes(1)
     };
-    let has = |scope: &str| world.engine.has_scope(1, scope) == Some(true);
+    // `has_scope` is `None` for a moment whenever a request holds the session.
+    let has = |scope: &str| {
+        let mut known = None;
+        until("the permissions", || {
+            known = world.engine.has_scope(1, scope);
+            known.is_some()
+        });
+        known == Some(true)
+    };
     let ask = |add: &[&str]| Permissions {
         account: Some(1),
         add: add.iter().map(|s| s.to_string()).collect(),
