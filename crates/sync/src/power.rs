@@ -232,10 +232,10 @@ fn windows_costly() -> bool {
     // SAFETY: valid CLSID/IID pair; receives an `INetworkCostManager` pointer on success.
     let hr = unsafe {
         CoCreateInstance(
-            &raw const CLSID_NETWORK_LIST_MANAGER,
+            &CLSID_NETWORK_LIST_MANAGER,
             ptr::null_mut(),
             CLSCTX_ALL,
-            &raw const IID_INETWORK_COST_MANAGER,
+            &IID_INETWORK_COST_MANAGER,
             &raw mut raw,
         )
     };
