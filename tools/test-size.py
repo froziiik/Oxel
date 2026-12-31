@@ -11,8 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def measure(package, compact):
-    command = ["tools/careful.sh", "cargo", "test", "--locked", "--no-run",
+    command = ["cargo", "test", "--locked", "--no-run",
                "--timings", "--message-format=json-render-diagnostics"]
+    if sys.platform == "darwin":
+        command.insert(0, "tools/careful.sh")
     command += ["-p", package] if package else ["--workspace"]
     if compact:
         command += ["--config", "profile.test.debug=false",
