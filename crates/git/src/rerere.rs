@@ -5,6 +5,7 @@
 
 use crate::{GitError, Repo, Result};
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
@@ -176,14 +177,76 @@ impl Repo {
         }
         let file = format!(":(top,literal){path}");
         self.take_snapshot("before forgetting a solution")?;
-        self.git_write(["rerere", "forget", "--", &file])?;
+        let forgot = self.git_write(["rerere", "forget", "--", &file])?;
         self.write_files(&["checkout", "--conflict=merge", "--", &file])?;
+        // Git looks for the lines as it stores them, and finds nothing if the files on disk end their lines with CRLF.
+        if forgot.stderr_string().contains("no remembered resolution") {
+            self.forget_solution_on_disk(path)?;
+        }
+        Ok(())
+    }
+
+    /// Does what `rerere forget` does, from the conflict as it is in the file.
+    fn forget_solution_on_disk(&self, path: &str) -> Result<()> {
+        let conflict = sides(&fs::read(self.path().join(path))?);
+        let mut found = false;
+        for entry in fs::read_dir(self.memory()?)?.flatten() {
+            if conflict.is_empty() || !entry.file_name().to_str().is_some_and(is_id) {
+                continue;
+            }
+            let dir = entry.path();
+            let names = fs::read_dir(&dir)?.flatten().filter_map(|file| file.file_name().into_string().ok());
+            let names: Vec<String> = names.collect();
+            // The file as git last saw it with this conflict.
+            let Some(now) = names.iter().find(|name| name.strip_prefix("thisimage").is_some_and(is_variant)) else {
+                continue;
+            };
+            for which in names.iter().filter_map(|name| name.strip_prefix("postimage")).filter(|w| is_variant(w)) {
+                let (before, solution) = (dir.join(format!("preimage{which}")), dir.join(format!("postimage{which}")));
+                if !fs::read(&before).is_ok_and(|text| sides(&text) == conflict) {
+                    continue;
+                }
+                // The same lines may have been solved another way in other surroundings. Only what fits here goes.
+                let mut args: Vec<OsString> = ["merge-file", "-p", "--quiet"].map(OsString::from).into();
+                args.extend([dir.join(now), before, solution.clone()].map(OsString::from));
+                if self.git_read_raw(args)?.status.success() {
+                    fs::remove_file(solution)?;
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            return Err(GitError::NotFound(format!("the remembered solution of {path}")));
+        }
+        // Now git waits for a new solution of this file.
+        self.git_write(["rerere"])?;
         Ok(())
     }
 
     fn memory(&self) -> Result<PathBuf> {
         Ok(self.common_dir()?.join("rr-cache"))
     }
+}
+
+/// Both sides of each conflict in a file, in the order in which git remembers them.
+fn sides(text: &[u8]) -> Vec<[Vec<u8>; 2]> {
+    let (mut all, mut open) = (Vec::new(), None::<(usize, [Vec<u8>; 2])>);
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        let is =
+            |mark: &[u8]| line.strip_prefix(mark).is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace));
+        match &mut open {
+            _ if is(b"<<<<<<<") => open = Some((0, Default::default())),
+            Some((side @ 0, _)) if is(b"=======") => *side = 1,
+            Some((1, both)) if is(b">>>>>>>") => {
+                both.sort();
+                all.push(std::mem::take(both));
+                open = None;
+            }
+            Some((side, both)) => both[*side].extend_from_slice(line),
+            None => {}
+        }
+    }
+    all
 }
 
 /// Only the lines that matter, with a few around them.
