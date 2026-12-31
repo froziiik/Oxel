@@ -966,7 +966,7 @@ mod tests {
     }
 
     fn make_synthetic_mp4(width: u16, height: u16, frames: u32) -> Vec<u8> {
-        let rgb = vec![32u8, 128, 224].repeat(usize::from(width) * usize::from(height));
+        let rgb = [32u8, 128, 224].repeat(usize::from(width) * usize::from(height));
         let yuv = YUVBuffer::from_rgb_source(openh264::formats::RgbSliceU8::new(&rgb, (width.into(), height.into())));
         let mut encoder = Encoder::new().unwrap();
 
@@ -1067,6 +1067,7 @@ mod tests {
         let mut reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), len).unwrap();
         let info = probe_h264_track(&reader).unwrap();
         assert_eq!(info.sample_count, 5);
+        assert_eq!(info.duration, Duration::from_millis(500));
         assert_eq!(find_keyframe_sample(&info, Duration::from_millis(250)), 1);
 
         let mut decoder = Decoder::new().unwrap();
