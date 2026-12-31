@@ -242,3 +242,7 @@ and check that another account's results and any drafts are still there.
 
 The portable decoder tests build damaged MP4 and PDF samples in memory. Windows and Linux also run the player
 without a sound device, exercise a failing decoder, and wait for the download file to disappear when the player closes.
+
+The Git LFS integration test pushes to a disposable local bare repository and clones with smudging disabled.
+Run `tools/careful.sh cargo test -p git --test lfs -- --nocapture` to see a local skip if Git LFS is absent.
+CI requires Git LFS. The demo clone uses a pointer when the executable is missing and real content otherwise.

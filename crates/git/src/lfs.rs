@@ -313,7 +313,11 @@ impl Repo {
     }
 
     fn lfs_prune_preview_with(&self, env: &LfsEnv) -> Result<LfsPrunePreview> {
-        let out = self.run_lfs_simple(env, ["lfs", "prune", "--dry-run"], "lfs prune")?;
+        let out = self.run_lfs_simple(
+            env,
+            ["lfs", "prune", "--dry-run", "--verify-remote", "--verify-unreachable"],
+            "lfs prune",
+        )?;
         let combined = if out.stdout_string().trim().is_empty() { out.stderr_string() } else { out.stdout_string() };
         Ok(parse_prune_dry_run(&combined))
     }
@@ -324,7 +328,7 @@ impl Repo {
     }
 
     fn lfs_prune_with(&self, env: &LfsEnv, stop: &Stop, heard: Heard) -> Result<bool> {
-        let args = ["lfs".to_owned(), "prune".to_owned()];
+        let args = ["lfs", "prune", "--verify-remote", "--verify-unreachable"].map(str::to_owned);
         self.run_lfs_watched(env, &args, "lfs prune", stop, heard)
     }
 
@@ -1126,6 +1130,7 @@ case "$cmd" in
     echo '{{"ours":[{{"id":"11","path":"model.bin","owner":{{"name":"ann"}},"locked_at":"2026-01-01T00:00:00Z"}}],"theirs":[]}}'
     ;;
   lock)
+    if [ "$3" = refused.bin ]; then echo "already locked" >&2; exit 1; fi
     echo '{{"id":"12","path":"model.bin","owner":{{"name":"ann"}},"locked_at":"2026-01-01T00:00:00Z"}}'
     ;;
   unlock)
@@ -1193,12 +1198,15 @@ esac
         assert_eq!(locks.len(), 1);
         assert!(locks[0].ours && locks[0].id == "11");
 
+        assert!(repo.lfs_lock_with(&env, "refused.bin", None).is_err());
         let locked = repo.lfs_lock_with(&env, "model.bin", None).unwrap();
         assert_eq!(locked.id, "12");
         repo.lfs_unlock_with(&env, "model.bin", true, None).unwrap();
 
         let calls = fs::read_to_string(&log_file).unwrap();
         assert!(calls.contains("pull --include=model.bin origin"));
+        assert!(calls.contains("prune --dry-run --verify-remote --verify-unreachable"));
+        assert!(calls.contains("prune --verify-remote --verify-unreachable"));
         assert!(calls.contains("fetch --all"));
         assert!(calls.contains("checkout -- model.bin"));
         assert!(calls.contains("unlock --force -- model.bin"));

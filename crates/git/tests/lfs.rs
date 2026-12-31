@@ -152,3 +152,78 @@ fn clone_with_skip_lfs_clones_cleanly() {
     let repo = Repo::clone_with(&origin.to_string_lossy(), &dest, &opts, &mut |_| {}).unwrap();
     assert!(repo.path().join("README.md").is_file());
 }
+
+#[test]
+fn a_local_lfs_remote_transfers_real_objects_and_keeps_unpushed_content() {
+    use git::Stop;
+    let dir = TempDir::new().unwrap();
+    let source = dir.path().join("source");
+    init_repo(&source);
+    let repo = Repo::open(&source).unwrap();
+    if repo.lfs_version().is_none() {
+        assert!(std::env::var_os("CI").is_none(), "CI requires git-lfs on PATH");
+        eprintln!("Skipping real LFS transfers because git-lfs is missing");
+        return;
+    }
+
+    let remote = dir.path().join("origin.git");
+    git(dir.path(), &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(&source, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    repo.lfs_install().unwrap();
+    repo.lfs_track("*.bin", false).unwrap();
+    let name = "Grüße [final] 1.bin";
+    let data = b"first line\r\nsecond line\r\n";
+    fs::write(source.join(name), data).unwrap();
+    fs::write(source.join("other.bin"), b"other\0bytes").unwrap();
+    // The fixture helper deliberately disables filters. These commands need the real clean filter and hook.
+    let run = |args: &[&str]| {
+        let output = Command::new("git").current_dir(&source).args(args).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    };
+    run(&["add", "."]);
+    run(&["commit", "-qm", "Track binary assets"]);
+    run(&["push", "-qu", "origin", "main"]);
+    let clone = |folder: &str| {
+        let opts = CloneOptions { skip_lfs: true, ..Default::default() };
+        let copy = Repo::clone_with(remote.to_str().unwrap(), &dir.path().join(folder), &opts, &mut |_| {}).unwrap();
+        copy.lfs_install().unwrap();
+        copy
+    };
+    let copy = clone("copy");
+    let pointer = fs::read(copy.path().join(name)).unwrap();
+    assert!(pointer.starts_with(b"version https://git-lfs.github.com/spec/v1"));
+    assert_eq!(copy.lfs_cache_space().0, 0);
+    let stop = Stop::default();
+    let stopped = Stop::default();
+    stopped.stop();
+    assert!(!copy.lfs_fetch(None, None, false, &stopped, &mut |_| {}).unwrap());
+    assert!(copy.lfs_fetch(Some("origin"), None, false, &stop, &mut |_| {}).unwrap());
+    assert_eq!(fs::read(copy.path().join(name)).unwrap(), pointer);
+    assert!(copy.lfs_checkout(&[], &stop, &mut |_| {}).unwrap());
+    assert_eq!(fs::read(copy.path().join(name)).unwrap(), data);
+    let pulled = clone("pulled");
+    assert!(pulled.lfs_pull(Some("origin"), None, &stop, &mut |_| {}).unwrap());
+    assert_eq!(fs::read(pulled.path().join(name)).unwrap(), data);
+    assert_eq!(fs::read(pulled.path().join("other.bin")).unwrap(), b"other\0bytes");
+
+    fs::write(source.join(name), b"only local").unwrap();
+    run(&["add", "--", name]);
+    run(&["commit", "-qm", "Local only"]);
+    let unique = git(&source, &["show", &format!("HEAD:{name}")]);
+    let oid = unique.lines().find_map(|line| line.strip_prefix("oid sha256:")).unwrap();
+    let object = source.join(format!(".git/lfs/objects/{}/{}/{}", &oid[..2], &oid[2..4], oid));
+    fs::write(source.join(name), b"another version").unwrap();
+    run(&["add", "--", name]);
+    run(&["commit", "-qm", "Replace local asset"]);
+    git(&source, &["config", "lfs.fetchrecentrefsdays", "0"]);
+    git(&source, &["config", "lfs.pruneoffsetdays", "0"]);
+    let preview = repo.lfs_prune_preview().unwrap();
+    assert!(!preview.summary.is_empty());
+    assert!(repo.lfs_prune(&stop, &mut |_| {}).unwrap());
+    assert_eq!(fs::read(object).unwrap(), b"only local");
+
+    let missing = clone("missing");
+    fs::rename(remote.join("lfs/objects"), remote.join("held")).unwrap();
+    assert!(missing.lfs_fetch(Some("origin"), None, false, &stop, &mut |_| {}).is_err());
+    assert_eq!(fs::read(missing.path().join(name)).unwrap(), pointer);
+}

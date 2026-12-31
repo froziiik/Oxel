@@ -53,6 +53,15 @@ mode = "standard"
 retries = 3
 footer = "end"
 EOF
+mkdir -p assets
+if git lfs version >/dev/null 2>&1; then
+    git lfs install --local >/dev/null
+    git lfs track '*.bin' >/dev/null
+    printf 'Kestrel flight data\r\n' > 'assets/Flügel [final] 01.bin'
+else
+    printf '%s\n' '*.bin filter=lfs diff=lfs merge=lfs -text' > .gitattributes
+    printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%064d\nsize 21\n' 1 > 'assets/Flügel [final] 01.bin'
+fi
 git add -A
 commit "Initial commit: scaffold kestrel project"
 
