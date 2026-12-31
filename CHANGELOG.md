@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0-rc.6
+
+The sixth preview brings Windows and Linux closer to the Mac version and adds Git LFS on all three platforms.
+
+- **Windows and Linux** can play H.264 video and audio, search PDFs and display AVIF images. Oxel also handles crash reports, battery power and metered networks on these systems. The global shortcut works on Wayland desktops with the GlobalShortcuts portal.
+- **Updates** can install after a click on Windows and with the Linux AppImage starting with rc.6. If you have rc.5 on either, download rc.6 by hand. Debian packages still need manual updates.
+- **Git LFS** lets you track patterns, clone with pointers, fetch or pull files, check out cached objects, preview pruning and manage remote locks. Settings → Dependencies checks for Git, Git LFS and GitHub CLI.
+- **Organization cards** show details when you point at an organization link or avatar.
+- **macOS** may ask once for access to the Keychain item renamed from `dev.oxel.Oxel` to `Oxel`. Restart preparation runs in the background. The old item stays until the first window opens. If GitHub has already invalidated the old token during renewal, rolling back may require signing in again.
+
+Compare your download with SHA256SUMS. When reporting problems, include your system, Oxel version and steps to reproduce them. Omit private details.
+
 ## 0.1.0-rc.5
 
 The fifth preview expands Settings across the app, rebuilds the account menu and profile activity overview to match github.com, and speeds up scrolling and page reloads.

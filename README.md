@@ -37,7 +37,7 @@ cache on your computer, so they open at once and stay readable offline. It's wri
 
 ## Platforms
 
-**[0.1.0-rc.5](https://github.com/froziiik/Oxel/releases/tag/v0.1.0-rc.5)** is the fifth preview for macOS, Windows and Linux. All builds are under [Releases](https://github.com/froziiik/Oxel/releases). Compare the SHA-256 of your file with its entry in `SHA256SUMS`.
+**[0.1.0-rc.6](https://github.com/froziiik/Oxel/releases/tag/v0.1.0-rc.6)** is the sixth preview for macOS, Windows and Linux. It adds Git LFS, organization hover cards and dependency checks. On Windows and Linux you can now play media and search PDFs in Oxel. All builds are under [Releases](https://github.com/froziiik/Oxel/releases). Compare the SHA-256 of your file with its entry in `SHA256SUMS`.
 
 | System | Package | Good to know |
 |---|---|---|
@@ -45,7 +45,7 @@ cache on your computer, so they open at once and stay readable offline. It's wri
 | Windows x64 | Per-user installer | Not signed, so SmartScreen may warn at the first start. Disabled Git hooks use a separate filename |
 | Linux x86_64 | Debian package or AppImage | Needs Vulkan. On Wayland, the global shortcut needs a desktop with the GlobalShortcuts portal |
 
-All builds need Git. Oxel announces updates and installs them after a click: on the Mac from 0.1.0-rc.2 on, where only the first install needs **Open Anyway**, and on Windows and with the AppImage from 0.1.0-rc.6 on. A newer Debian package you install yourself.
+All builds need Git. Oxel announces updates and installs them after a click: on the Mac from 0.1.0-rc.2 on, where only the first install needs **Open Anyway**, and on Windows and with the AppImage from 0.1.0-rc.6 on. If you use rc.5 on Windows or with the AppImage, download rc.6 manually. Debian packages still require manual updates. On macOS the Keychain item is now named `Oxel`. You may be asked once to allow access.
 
 Videos and sound play inside Oxel. On Windows and Linux that covers H.264 video in MP4 and MOV files. For another video format, use **Show in File Explorer** or **Show in Files** and play it in your own player. HEIC pictures need macOS, or Windows with Microsoft's HEIF and HEVC extensions.
 
