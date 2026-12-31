@@ -382,6 +382,7 @@ fn refused(e: GitError) -> ApiError {
     match e {
         GitError::NotFound(_) => ApiError::NotFound,
         GitError::NoGit => ApiError::Status { status: 0, message: "git isn't installed".into() },
+        GitError::NoGitLfs => ApiError::Status { status: 0, message: "git-lfs isn't installed".into() },
         GitError::Auth(_) => ApiError::Status { status: 401, message: "the login was not taken".into() },
         GitError::Io(e) => ApiError::Disk(e),
         GitError::InvalidInput(words) => ApiError::Status { status: 0, message: words },

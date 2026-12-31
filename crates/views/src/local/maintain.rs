@@ -41,6 +41,14 @@ fn space_words(space: &Space, before: Option<u64>) -> String {
     if let Some(before) = before.filter(|&b| b != space.bytes) {
         words += &format!(" Before tidying up it was {}.", format_bytes(before));
     }
+    if space.lfs_objects > 0 {
+        let count = if space.lfs_objects == 1 {
+            "1 object".to_owned()
+        } else {
+            format!("{} objects", grouped(space.lfs_objects))
+        };
+        words += &format!(" Git LFS cache: {} ({count}).", format_bytes(space.lfs_bytes));
+    }
     words
 }
 
@@ -145,6 +153,15 @@ impl LocalPage {
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.find_lost(window, cx))),
                     )
+                    .when(space.lfs_objects > 0, |d| {
+                        d.child(
+                            Button::new("manage-lfs")
+                                .small()
+                                .label("Manage Git LFS")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| this.open_lfs_tab(window, cx))),
+                        )
+                    })
             });
         rows.children(self.lost_rows(busy, cx))
     }

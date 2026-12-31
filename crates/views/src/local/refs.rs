@@ -21,6 +21,7 @@ pub(crate) enum RefsSubTab {
     Remotes,
     Worktrees,
     Submodules,
+    Lfs,
     Positions,
 }
 
@@ -144,6 +145,7 @@ impl LocalPage {
     pub(super) fn read_refs_tab(&mut self, cx: &mut Context<Self>) {
         match self.refs.sub {
             RefsSubTab::Worktrees => self.read_worktrees(cx),
+            RefsSubTab::Lfs => self.read_lfs(cx),
             RefsSubTab::Positions => self.read_positions(cx),
             _ => {}
         }
@@ -499,6 +501,12 @@ impl LocalPage {
                 "Submodules",
                 Some(self.submodules.list.len()),
             ))
+            .child(sub_btn(
+                "refs-sub-lfs",
+                RefsSubTab::Lfs,
+                "Git LFS",
+                self.lfs.status.as_ref().map(|s| s.files.len()).filter(|&n| n > 0),
+            ))
             .child(sub_btn("refs-sub-positions", RefsSubTab::Positions, "Recent positions", None));
 
         let content: AnyElement = match self.refs.sub {
@@ -562,6 +570,7 @@ impl LocalPage {
             RefsSubTab::Remotes => self.render_remotes(cx),
             RefsSubTab::Worktrees => self.render_worktrees(cx),
             RefsSubTab::Submodules => self.render_submodules(cx),
+            RefsSubTab::Lfs => self.render_lfs(cx),
             RefsSubTab::Positions => self.render_positions(cx),
         };
 

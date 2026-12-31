@@ -278,6 +278,7 @@ fn open_text(file: &Path) -> Command {
 pub fn describe_git_error(err: &GitError) -> (String, Option<String>) {
     match err {
         GitError::NoGit => ("Git is not installed or could not be found in PATH.".into(), None),
+        GitError::NoGitLfs => ("Git LFS (git-lfs) is not installed or could not be found in PATH.".into(), None),
         GitError::NotFound(detail) => ("Repository or file could not be found.".into(), Some(detail.clone())),
         GitError::Conflict(detail) => (
             "Git stopped because of conflicts. Resolve the conflicted files, then continue or abort.".into(),
