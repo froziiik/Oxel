@@ -103,7 +103,7 @@ pub struct LfsPrunePreview {
 #[derive(Clone)]
 enum LfsEnv {
     System,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     Override(OsString),
 }
 
@@ -111,7 +111,7 @@ impl LfsEnv {
     fn path_value(&self) -> Option<OsString> {
         match self {
             Self::System => None,
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             Self::Override(path) => Some(path.clone()),
         }
     }
