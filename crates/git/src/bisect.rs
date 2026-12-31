@@ -410,7 +410,9 @@ impl Repo {
             // The user's shell, because an app has no `PATH` of a terminal. Its output goes where it is read at once.
             let shell = crate::shell::login()?;
             let mut run = crate::run::quiet(crate::shell::sh()?);
-            run.args(["-c", r#"exec "$0" -l -c "$1" 1>&2"#]).arg(shell).arg(command).current_dir(self.path());
+            // On Windows the first shell stays, because only it can tell a crash (above 128) from an answer.
+            let wrap = if cfg!(windows) { r#""$0" -l -c "$1" 1>&2; exit $?"# } else { r#"exec "$0" -l -c "$1" 1>&2"# };
+            run.args(["-c", wrap]).arg(shell).arg(command).current_dir(self.path());
             let ended = watch(run, None, None, stop, output)?;
             if stop.is_asked() {
                 return Ok(BisectRun::Stopped);
