@@ -5,6 +5,8 @@
 
 #[cfg(unix)]
 mod signals;
+#[cfg(windows)]
+mod windows;
 
 use crate::date;
 use std::any::Any;
@@ -58,6 +60,10 @@ pub fn install(folder: &Path, version: &str, commit: &str) {
     if let Some(about) = ABOUT.get() {
         signals::install(about);
     }
+    #[cfg(windows)]
+    if let Some(about) = ABOUT.get() {
+        windows::install(about);
+    }
     let before = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         write(info);
@@ -109,8 +115,9 @@ pub fn reports(folder: &Path) -> Vec<Report> {
     let mut all: Vec<Report> = files(folder)
         .into_iter()
         .filter_map(|path| {
-            let time = path.file_stem()?.to_str()?.split('-').next()?.parse::<i64>().ok()? / 1000;
-            let time = if path.file_stem()?.to_str()?.ends_with("-signal") {
+            let stem = path.file_stem()?.to_str()?;
+            let time = stem.split('-').next()?.parse::<i64>().ok()? / 1000;
+            let time = if stem.ends_with("-signal") || stem.ends_with("-exception") {
                 path.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64
             } else {
                 time
@@ -136,7 +143,7 @@ fn files(folder: &Path) -> Vec<PathBuf> {
             let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
             parts.next().is_some_and(number)
                 && parts.next().is_some_and(number)
-                && parts.next().is_some_and(|s| s == "signal" || number(s))
+                && parts.next().is_some_and(|s| s == "signal" || s == "exception" || number(s))
                 && parts.next().is_none()
                 && entry.file_type().is_ok_and(|t| t.is_file())
         })
@@ -269,6 +276,18 @@ fn own_file(path: &str) -> Option<String> {
     (own && plain && code && inside.ends_with(".rs") && inside.len() < 120).then(|| format!("crates/{inside}"))
 }
 
+/// Formats a Windows SEH exception code as `"Exception: 0xXXXXXXXX\n"` without heap allocation.
+#[cfg(any(windows, test))]
+pub(crate) fn format_exception(code: u32) -> [u8; 22] {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut buf = *b"Exception: 0x00000000\n";
+    for i in 0..8 {
+        let nibble = ((code >> (28 - i * 4)) & 0xF) as usize;
+        buf[13 + i] = HEX[nibble];
+    }
+    buf
+}
+
 fn now() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
@@ -305,5 +324,23 @@ mod tests {
             "Functions, the last one first:\n  <views::thread::Thread as gpui::Render>::render::{{closure}}\n    \
              crates/views/src/thread/mod.rs:12\n  core::ops::call\n  (unknown)\n"
         );
+    }
+
+    #[test]
+    fn exception_line_is_fixed_uppercase_hex() {
+        assert_eq!(&format_exception(0xC000_0005), b"Exception: 0xC0000005\n");
+        assert_eq!(&format_exception(0x0000_0000), b"Exception: 0x00000000\n");
+        assert_eq!(&format_exception(0xDEAD_BEEF), b"Exception: 0xDEADBEEF\n");
+    }
+
+    #[test]
+    fn exception_reports_are_discovered() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("0000000000001-42-exception.txt");
+        fs::write(&file, "Oxel 0.1.0 (abc)\nWindows 11 (build 26100) (x86_64)\nException: 0xC0000005\n").unwrap();
+        let found = reports(dir.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, file);
+        assert!(found[0].text.contains("Exception: 0xC0000005\n"));
     }
 }

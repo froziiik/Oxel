@@ -8139,6 +8139,7 @@ version = "0.1.0-rc.5"
 dependencies = [
  "libc",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
