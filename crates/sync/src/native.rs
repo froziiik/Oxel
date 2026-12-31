@@ -218,11 +218,156 @@ mod mac {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
+mod pdf {
+    use hayro::{
+        PixmapSettings, RenderCache, RenderSettings,
+        hayro_interpret::{
+            BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache,
+            InterpreterSettings, SoftMask, font::GlyphRun, hayro_cmap::BfString, interpret_page, util::TransformExt,
+        },
+        hayro_syntax::{LoadPdfError, Pdf},
+        kurbo::{BezPath, Point, Rect},
+        vello_cpu::color::palette::css::WHITE,
+    };
+
+    use super::*;
+
+    /// The widest or tallest rendered page raster in pixels.
+    const MAX_PAGE_SIDE: f32 = 16_384.;
+    /// Cap text extracted from a single page so pathological PDFs can't exhaust memory.
+    const MAX_PAGE_TEXT_BYTES: usize = 4 * 1024 * 1024;
+
+    fn open(file: &Path) -> Result<Pdf, String> {
+        let bytes = std::fs::read(file).map_err(|_| "This PDF is damaged.".to_string())?;
+        Pdf::new(bytes).map_err(|err| match err {
+            LoadPdfError::Decryption(_) => "This PDF needs a password.".into(),
+            LoadPdfError::Invalid => "This PDF is damaged.".into(),
+        })
+    }
+
+    pub fn pdf_pages(file: &Path) -> Result<Vec<PageSize>, String> {
+        let document = open(file)?;
+        let pages: Vec<PageSize> = document
+            .pages()
+            .iter()
+            .take(MAX_PAGES)
+            .map(|page| page.render_dimensions())
+            .filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0. && *h > 0.)
+            .collect();
+        if pages.is_empty() { Err("This PDF has no pages.".into()) } else { Ok(pages) }
+    }
+
+    pub fn pdf_page(file: &Path, page: usize, width: f32) -> Result<Vec<u8>, String> {
+        if !width.is_finite() || width <= 0. {
+            return Err("This page can't be drawn.".into());
+        }
+        let document = open(file)?;
+        let page = document.pages().get(page).ok_or("This page is missing.")?;
+        let (page_w, page_h) = page.render_dimensions();
+        if !page_w.is_finite() || !page_h.is_finite() || page_w <= 0. || page_h <= 0. {
+            return Err("This page can't be drawn.".into());
+        }
+        let mut scale = (width / page_w).min(width * 20. / page_h);
+        if !scale.is_finite() || scale <= 0. {
+            return Err("This page can't be drawn.".into());
+        }
+        scale = scale.min(MAX_PAGE_SIDE / page_w).min(MAX_PAGE_SIDE / page_h);
+        let pixels = ((page_w * scale) as u64).saturating_mul((page_h * scale) as u64);
+        if pixels == 0 {
+            return Err("This page can't be drawn.".into());
+        }
+        if pixels > MAX_PIXELS {
+            scale *= (MAX_PIXELS as f64 / pixels as f64).sqrt() as f32;
+        }
+        if (page_w * scale) as u16 == 0 || (page_h * scale) as u16 == 0 {
+            return Err("This page can't be drawn.".into());
+        }
+        let cache = RenderCache::new();
+        let pixmap = hayro::render(
+            page,
+            &cache,
+            &InterpreterSettings::default(),
+            &RenderSettings::default(),
+            &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
+        );
+        pixmap.into_png().map_err(|_| "This page can't be drawn.".into())
+    }
+
+    struct TextCollector {
+        text: String,
+        prev_end_x: Option<f64>,
+        prev_y: Option<f64>,
+    }
+
+    impl TextCollector {
+        fn push_sep(&mut self, sep: char) {
+            if !self.text.is_empty() && !self.text.ends_with(char::is_whitespace) {
+                self.text.push(sep);
+            }
+        }
+    }
+
+    impl Device<'_> for TextCollector {
+        fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
+        fn push_clip_path(&mut self, _: &ClipPath) {}
+        fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'_>>, _: BlendMode, _: bool, _: bool) {}
+        fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
+        fn pop_clip(&mut self) {}
+        fn pop_transparency_group(&mut self) {}
+
+        fn draw_glyph_run(&mut self, glyph_run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+            for glyph in glyph_run.glyphs() {
+                if self.text.len() >= MAX_PAGE_TEXT_BYTES {
+                    return;
+                }
+                let Some(unicode) = glyph.as_unicode() else { continue };
+                let transform = props.transform * glyph.transform();
+                let origin = transform * Point::ZERO;
+                let coeffs = transform.as_coeffs();
+                // `glyph.transform()` scales by `1 / UNITS_PER_EM` (1000), so multiply back to page points.
+                let em = (coeffs[0].hypot(coeffs[1]).max(coeffs[2].hypot(coeffs[3])) * 1000.0).max(1.0);
+                if let (Some(prev_x), Some(prev_y)) = (self.prev_end_x, self.prev_y) {
+                    if (origin.y - prev_y).abs() > em * 0.5 {
+                        self.push_sep('\n');
+                    } else if origin.x - prev_x > em * 1.05 {
+                        self.push_sep(' ');
+                    }
+                }
+                match unicode {
+                    BfString::Char(ch) => self.text.push(ch),
+                    BfString::String(s) => self.text.push_str(&s),
+                }
+                self.prev_end_x = Some(origin.x);
+                self.prev_y = Some(origin.y);
+            }
+        }
+    }
+
+    pub fn pdf_text(file: &Path, page: usize) -> String {
+        let Ok(document) = open(file) else { return String::new() };
+        let Some(page) = document.pages().get(page) else { return String::new() };
+        let (w, h) = page.render_dimensions();
+        if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+            return String::new();
+        }
+        let cache = InterpreterCache::new();
+        let mut ctx = Context::new(
+            page.initial_transform(true).to_kurbo(),
+            Rect::new(0.0, 0.0, f64::from(w), f64::from(h)),
+            &cache,
+            page.xref(),
+            InterpreterSettings::default(),
+        );
+        let mut collector = TextCollector { text: String::new(), prev_end_x: None, prev_y: None };
+        interpret_page(page, &mut ctx, &mut collector);
+        collector.text
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 mod mac {
     use super::*;
-
-    const ONLY: &str = "Oxel shows PDFs only on a Mac. Download it to read it.";
 
     pub fn picture(bytes: &[u8]) -> Option<Vec<u8>> {
         if let Some(png) = avif::picture(bytes) {
@@ -235,16 +380,16 @@ mod mac {
         None
     }
 
-    pub fn pdf_pages(_: &Path) -> Result<Vec<PageSize>, String> {
-        Err(ONLY.into())
+    pub fn pdf_pages(file: &Path) -> Result<Vec<PageSize>, String> {
+        pdf::pdf_pages(file)
     }
 
-    pub fn pdf_page(_: &Path, _: usize, _: f32) -> Result<Vec<u8>, String> {
-        Err(ONLY.into())
+    pub fn pdf_page(file: &Path, page: usize, width: f32) -> Result<Vec<u8>, String> {
+        pdf::pdf_page(file, page, width)
     }
 
-    pub fn pdf_text(_: &Path, _: usize) -> String {
-        String::new()
+    pub fn pdf_text(file: &Path, page: usize) -> String {
+        pdf::pdf_text(file, page)
     }
 }
 
@@ -272,9 +417,7 @@ mod tests {
     use super::*;
 
     const AVIF: &[u8] = include_bytes!("../../testkit/src/demo/samples/pad.avif");
-    #[cfg(target_os = "macos")]
     const PDF: &[u8] = include_bytes!("../../testkit/src/demo/samples/flight-plan.pdf");
-    #[cfg(target_os = "macos")]
     const HEIC: &[u8] = include_bytes!("../../testkit/src/demo/samples/pad.heic");
 
     #[test]
@@ -305,7 +448,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_pdf_has_pages_and_text() {
         let dir = tempfile::tempdir().unwrap();
@@ -321,7 +463,26 @@ mod tests {
         assert!(pdf_page(&file, 9, 600.).is_err());
     }
 
-    #[cfg(target_os = "macos")]
+    #[test]
+    fn portable_pdf_has_pages_and_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.pdf");
+        std::fs::write(&file, PDF).unwrap();
+        let pages = pdf::pdf_pages(&file).unwrap();
+        assert_eq!(pages.len(), 3);
+        assert!(pages.iter().all(|(w, h)| *w > 100. && *h > 100.));
+        let png = pdf::pdf_page(&file, 1, 600.).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        let size = imagesize::blob_size(&png).unwrap();
+        assert!((500..=1300).contains(&size.width), "{size:?}");
+        let text = pdf::pdf_text(&file, 0);
+        assert!(text.contains("Flight plan"), "extracted text: {text:?}");
+        assert!(pdf::pdf_page(&file, 9, 600.).is_err());
+        assert!(pdf::pdf_page(&file, 0, 0.).is_err());
+        assert!(pdf::pdf_page(&file, 0, f32::NAN).is_err());
+        assert!(pdf::pdf_text(&file, 9).is_empty());
+    }
+
     #[test]
     fn what_is_cut_off_is_refused_and_harms_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -330,6 +491,9 @@ mod tests {
             std::fs::write(&file, &PDF[..PDF.len() * part / 12]).unwrap();
             if let Ok(pages) = pdf_pages(&file) {
                 (0..pages.len()).for_each(|page| drop((pdf_page(&file, page, 200.), pdf_text(&file, page))));
+            }
+            if let Ok(pages) = pdf::pdf_pages(&file) {
+                (0..pages.len()).for_each(|page| drop((pdf::pdf_page(&file, page, 200.), pdf::pdf_text(&file, page))));
             }
             system_picture(&HEIC[..HEIC.len() * part / 12]);
         }

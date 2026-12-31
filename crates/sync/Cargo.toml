@@ -30,10 +30,12 @@ zeroize = "1"
 tempfile = "3"
 
 [dev-dependencies]
+hayro = "0.10.0"
 oxideav-avif = "0.0.22"
 testkit = { path = "../testkit" }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+hayro = "0.10.0"
 oxideav-avif = "0.0.22"
 
 # The first picture of a video, which macOS makes.

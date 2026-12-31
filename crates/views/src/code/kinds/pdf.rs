@@ -1,4 +1,4 @@
-//! A PDF, page below page. macOS draws each page to a picture when it comes into sight.
+//! A PDF, page below page. Draws each page to a picture when it comes into sight.
 
 use std::{
     collections::{HashMap, HashSet},
