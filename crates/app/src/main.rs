@@ -359,7 +359,12 @@ fn main() {
                 eprintln!("Oxel could not open the first window: {error:#}");
                 cx.update(|cx| cx.quit());
             } else {
-                cx.update(|cx| sync::self_update::say_started(hub(cx).read(cx).engine.home()));
+                let engine = cx.update(|cx| hub(cx).read(cx).engine.clone());
+                cx.background_spawn(async move {
+                    sync::self_update::say_started(engine.home());
+                    engine.finish_migration();
+                })
+                .await;
             }
         })
         .detach();

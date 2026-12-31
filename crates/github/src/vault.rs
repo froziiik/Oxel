@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Mutex};
 use crate::auth::Tokens;
 
 pub const SERVICE: &str = "Oxel";
-/// Previous service name used before 0.1.0-rc.6; read and migrated on load.
+/// Previous service name used before 0.1.0-rc.6; migrated after the first window opens.
 pub const LEGACY_SERVICE: &str = "dev.oxel.Oxel";
 
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +25,9 @@ pub trait Vault: Send + Sync {
     fn delete(&self, account: u64) -> Result<(), VaultError>;
     /// Every account with a saved sign-in. Finds them again after the cache was deleted.
     fn accounts(&self) -> Result<Vec<u64>, VaultError>;
+    fn finish_migration(&self, _account: u64) -> Result<(), VaultError> {
+        Ok(())
+    }
     /// Whether a sign-in saved now would be gone after the app ends, because the system has no place for it.
     fn forgets(&self) -> bool {
         false
@@ -147,19 +150,20 @@ mod system {
         }
     }
 
-    fn load_migrating(service: &str, legacy: &str, account: &str) -> Result<Option<Tokens>, VaultError> {
-        if let Some(tokens) = load_from(service, account)? {
-            return Ok(Some(tokens));
+    struct Service(&'static str);
+    impl Vault for Service {
+        fn load(&self, id: u64) -> Result<Option<Tokens>, VaultError> {
+            load_from(self.0, &id.to_string())
         }
-        let Some(tokens) = load_from(legacy, account)? else {
-            return Ok(None);
-        };
-        if let Ok(data) = serde_json::to_vec(&tokens)
-            && save_to(service, account, &data).is_ok()
-        {
-            let _ = remove(legacy, account);
+        fn save(&self, id: u64, tokens: &Tokens) -> Result<(), VaultError> {
+            save_to(self.0, &id.to_string(), &serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?)
         }
-        Ok(Some(tokens))
+        fn delete(&self, id: u64) -> Result<(), VaultError> {
+            remove(self.0, &id.to_string())
+        }
+        fn accounts(&self) -> Result<Vec<u64>, VaultError> {
+            accounts_in(self.0)
+        }
     }
 
     impl SystemVault {
@@ -169,21 +173,19 @@ mod system {
             let acct = account.to_string();
             let data = serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?;
             remove(SERVICE, &acct)?;
-            remove(LEGACY_SERVICE, &acct)?;
             save_to(SERVICE, &acct, &data)
         }
     }
 
     impl Vault for SystemVault {
         fn load(&self, account: u64) -> Result<Option<Tokens>, VaultError> {
-            load_migrating(SERVICE, LEGACY_SERVICE, &account.to_string())
+            load_migrating(&Service(SERVICE), &Service(LEGACY_SERVICE), account)
+        }
+        fn finish_migration(&self, id: u64) -> Result<(), VaultError> {
+            finish_migration(&Service(SERVICE), &Service(LEGACY_SERVICE), id)
         }
         fn save(&self, account: u64, tokens: &Tokens) -> Result<(), VaultError> {
-            let acct = account.to_string();
-            let data = serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?;
-            save_to(SERVICE, &acct, &data)?;
-            let _ = remove(LEGACY_SERVICE, &acct);
-            Ok(())
+            Service(SERVICE).save(account, tokens)
         }
         fn delete(&self, account: u64) -> Result<(), VaultError> {
             let acct = account.to_string();
@@ -239,7 +241,8 @@ mod system {
             let tokens = Tokens { access: "tok".into(), refresh: None, expires_at: Some(9), scopes: "repo".into() };
             let data = serde_json::to_vec(&tokens).unwrap();
             save_to(legacy, account, &data).unwrap();
-            assert_eq!(load_migrating(current, legacy, account).unwrap(), Some(tokens.clone()));
+            assert_eq!(load_migrating(&Service(current), &Service(legacy), 42).unwrap(), Some(tokens.clone()));
+            finish_migration(&Service(current), &Service(legacy), 42).unwrap();
             assert_eq!(load_from(current, account).unwrap(), Some(tokens));
             assert!(load_from(legacy, account).unwrap().is_none());
             let meta = Command::new("/usr/bin/security")
@@ -261,3 +264,39 @@ mod system;
 #[cfg(target_os = "linux")]
 #[path = "vault/linux.rs"]
 mod system;
+
+#[cfg(any(test, target_os = "macos"))]
+fn load_migrating(current: &dyn Vault, legacy: &dyn Vault, id: u64) -> Result<Option<Tokens>, VaultError> {
+    if let Some(tokens) = current.load(id)? {
+        return Ok(Some(tokens));
+    }
+    legacy.load(id)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn finish_migration(current: &dyn Vault, legacy: &dyn Vault, id: u64) -> Result<(), VaultError> {
+    if let Some(old) = legacy.load(id)? {
+        if current.load(id)?.is_none() {
+            current.save(id, &old)?;
+        }
+        legacy.delete(id)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn rollback_can_read_the_old_item_until_startup_succeeds() {
+    let (new, old) = (MemoryVault::default(), MemoryVault::default());
+    let mut t = Tokens { access: "old".into(), refresh: None, expires_at: None, scopes: String::new() };
+    old.save(1, &t).unwrap();
+    assert_eq!(load_migrating(&new, &old, 1).unwrap(), Some(t.clone()));
+    assert_eq!(old.load(1).unwrap(), Some(t.clone()));
+    t.access = "renewed".into();
+    new.save(1, &t).unwrap();
+    finish_migration(&new, &old, 1).unwrap();
+    assert_eq!(load_migrating(&new, &old, 1).unwrap(), Some(t.clone()));
+    assert!(old.load(1).unwrap().is_none());
+    old.save(2, &t).unwrap();
+    finish_migration(&new, &old, 2).unwrap();
+    assert_eq!(new.load(2).unwrap(), Some(t));
+}

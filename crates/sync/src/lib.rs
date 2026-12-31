@@ -276,6 +276,7 @@ struct Inner {
     store: Arc<Store>,
     desk: Arc<gh::Desk>,
     vault: Arc<dyn Vault>,
+    handed_off: Arc<std::sync::atomic::AtomicBool>,
     config: Config,
     state: Mutex<State>,
     /// Held while a page and the changes that wait to be sent have to fit together.
@@ -306,6 +307,7 @@ impl Engine {
             store,
             desk,
             vault,
+            handed_off: Default::default(),
             config,
             state: Mutex::default(),
             pages: Mutex::default(),
@@ -480,7 +482,10 @@ impl Inner {
 
     fn connect(&self, account: u64) -> u64 {
         let auth = AuthClient::new(&self.config.web);
-        let session = Arc::new(Session::new(account, auth, self.vault.clone(), self.config.locks.clone()));
+        let session = Arc::new(
+            Session::new(account, auth, self.vault.clone(), self.config.locks.clone())
+                .with_handoff(self.handed_off.clone()),
+        );
         let direct = Direct::new(session.clone(), &self.config.api);
         let way = gh::Detour::new(account, direct, self.desk.clone());
         let client = Client::over(Arc::new(way)).read_only(self.config.read_only);

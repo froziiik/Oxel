@@ -352,3 +352,10 @@ At 512 KB the next line moves `logs/oxel.log` to `logs/oxel.old.log`, replacing 
 
 Code that catches panics on purpose runs in `crash::caught`. Outside of Rust, a fatal signal
 (`crash/signals.rs`) or an unhandled exception on Windows (`crash/windows.rs`) leaves a smaller report with the build, the system and its number.
+
+### Sign-ins during a Mac update
+
+Restart preparation runs off the window thread. The old process stops renewing under the account locks once the helper
+succeeds. A failed handoff restores missing items and leaves the app running. The new version reads the current Keychain
+service first. Only after the first window opens does it migrate remaining legacy items and remove the old copies.
+Rollback to rc.5 can use the old item unless GitHub has already invalidated it through renewal. In that case sign in again.

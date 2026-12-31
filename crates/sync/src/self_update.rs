@@ -29,7 +29,6 @@ use std::{
 
 use github::{
     ApiError, Client,
-    auth::Tokens,
     code::{Release, ReleaseAsset},
 };
 use sha2::{Digest, Sha256};
@@ -81,6 +80,7 @@ pub enum Update {
     Loading(u64),
     /// It waits for a restart.
     Ready(Prepared),
+    Preparing,
     Failed(String),
 }
 
@@ -459,49 +459,86 @@ fn run_adopt_helper(program: &Path, payload: &[u8], timeout: Duration) -> Result
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let mut stdin = child.stdin.take();
-    let mut guard = ChildGuard(Some(child));
-    if let Some(mut pipe) = stdin.take() {
-        pipe.write_all(payload).map_err(|e| e.to_string())?;
-        pipe.flush().map_err(|e| e.to_string())?;
-    }
-    let deadline = Instant::now() + timeout;
-    loop {
-        let status = guard
-            .0
-            .as_mut()
-            .ok_or_else(|| "helper exited unexpectedly".to_string())?
-            .try_wait()
-            .map_err(|e| e.to_string())?;
-        if let Some(status) = status {
-            guard.0 = None;
-            return if status.success() { Ok(()) } else { Err(format!("helper exited with {status}")) };
+    let mut pipe = child.stdin.take();
+    thread::scope(|scope| {
+        // A helper that never reads stdin must still be killed at the deadline.
+        let writer = scope.spawn(move || {
+            pipe.take().ok_or_else(|| "no helper input".to_string())?.write_all(payload).map_err(|e| e.to_string())
+        });
+        let mut guard = ChildGuard(Some(child));
+        let deadline = Instant::now() + timeout;
+        loop {
+            let status = guard
+                .0
+                .as_mut()
+                .ok_or_else(|| "helper exited unexpectedly".to_string())?
+                .try_wait()
+                .map_err(|e| e.to_string())?;
+            if let Some(status) = status {
+                guard.0 = None;
+                return if status.success() {
+                    writer.join().map_err(|_| "could not send sign-ins".to_string())?
+                } else {
+                    Err(format!("helper exited with {status}"))
+                };
+            }
+            if Instant::now() >= deadline {
+                return Err("helper timed out".into());
+            }
+            thread::sleep(Duration::from_millis(20));
         }
-        if Instant::now() >= deadline {
-            return Err("helper timed out".into());
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    })
 }
 
 /// Acquires the same per-account lock files that `Session::renew` uses, in sorted order.
-fn lock_accounts(lock_dir: &Path, accounts: &[u64]) -> Vec<File> {
-    if std::fs::create_dir_all(lock_dir).is_err() {
-        return vec![];
-    }
-    let mut ids = accounts.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
-    let mut guards = Vec::with_capacity(ids.len());
-    for id in ids {
-        let path = lock_dir.join(format!("{id}.lock"));
-        if let Ok(file) = OpenOptions::new().create(true).truncate(false).write(true).open(path)
-            && file.lock().is_ok()
-        {
-            guards.push(file);
+fn lock_accounts(lock_dir: &Path, accounts: &[u64]) -> std::io::Result<Vec<File>> {
+    std::fs::create_dir_all(lock_dir)?;
+    accounts
+        .iter()
+        .map(|id| {
+            let file = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(lock_dir.join(format!("{id}.lock")))?;
+            file.lock()?;
+            Ok(file)
+        })
+        .collect()
+}
+
+fn handoff(
+    vault: &dyn github::vault::Vault,
+    locks: &Path,
+    adopt: impl FnOnce(&[u8]) -> Result<(), String>,
+    handed_off: &std::sync::atomic::AtomicBool,
+) -> std::io::Result<()> {
+    use std::io::Error;
+    let mut accounts = vault.accounts().map_err(Error::other)?;
+    accounts.sort_unstable();
+    accounts.dedup();
+    let _locks = lock_accounts(locks, &accounts)?;
+    let mut entries = Vec::new();
+    for id in accounts {
+        if let Some(tokens) = vault.load(id).map_err(Error::other)? {
+            entries.push((id, tokens));
         }
     }
-    guards
+    if !entries.is_empty() {
+        let mut payload = serde_json::to_vec(&entries).map_err(Error::other)?;
+        let result = adopt(&payload);
+        payload.fill(0);
+        if let Err(reason) = result {
+            for (id, tokens) in entries {
+                if matches!(vault.load(id), Ok(None)) {
+                    vault.save(id, &tokens).map_err(Error::other)?;
+                }
+            }
+            return Err(Error::other(reason));
+        }
+    }
+    handed_off.store(true, std::sync::atomic::Ordering::Release);
+    Ok(())
 }
 
 /// Where the new version says that it got to its first window.
@@ -658,7 +695,7 @@ impl Engine {
     pub fn load_update(&self, account: u64, repo: &str, release: Release, version: &str) {
         {
             let update = &mut self.inner.state().update;
-            if matches!(update, Update::Loading(_)) {
+            if matches!(update, Update::Loading(_) | Update::Preparing | Update::Ready(_)) {
                 return;
             }
             *update = Update::Loading(0);
@@ -687,40 +724,39 @@ impl Engine {
         if !self.inner.vault.is_system() {
             return Ok(());
         }
-        let Ok(mut accounts) = self.inner.vault.accounts() else {
-            return Ok(());
-        };
-        if accounts.is_empty() {
-            return Ok(());
-        }
-        accounts.sort_unstable();
-        accounts.dedup();
-        let _locks = lock_accounts(&self.inner.config.locks, &accounts);
-        let entries: Vec<(u64, Tokens)> =
-            accounts.into_iter().filter_map(|id| self.inner.vault.load(id).ok().flatten().map(|t| (id, t))).collect();
-        if entries.is_empty() {
-            return Ok(());
-        }
-        let Ok(mut payload) = serde_json::to_vec(&entries) else {
-            return Ok(());
-        };
         let helper = new.join("Contents/MacOS/oxel");
-        let adopted = run_adopt_helper(&helper, &payload, ADOPT_TIMEOUT);
-        payload.fill(0);
-        match adopted {
-            Ok(()) => report::log::line("Keychain handed off to update", &[]),
-            Err(_) => {
-                // Restore any entry the helper may have deleted before failing.
-                for (id, tokens) in &entries {
-                    if !matches!(self.inner.vault.load(*id), Ok(Some(_))) {
-                        let _ = self.inner.vault.delete(*id);
-                        let _ = self.inner.vault.save(*id, tokens);
-                    }
+        handoff(
+            self.inner.vault.as_ref(),
+            &self.inner.config.locks,
+            |payload| run_adopt_helper(&helper, payload, ADOPT_TIMEOUT),
+            &self.inner.handed_off,
+        )
+    }
+
+    pub fn finish_migration(&self) {
+        let vault = &self.inner.vault;
+        if cfg!(target_os = "macos")
+            && vault.is_system()
+            && let Ok(accounts) = vault.accounts()
+        {
+            for id in accounts {
+                if let Ok(_lock) = lock_accounts(&self.inner.config.locks, &[id]) {
+                    let _ = vault.finish_migration(id);
                 }
-                report::log::line("Keychain handoff failed", &[]);
             }
         }
-        Ok(())
+    }
+
+    pub fn begin_restart(&self) -> Option<Prepared> {
+        let ready = {
+            let mut state = self.inner.state();
+            let Update::Ready(ready) = &state.update else { return None };
+            let ready = ready.clone();
+            state.update = Update::Preparing;
+            ready
+        };
+        self.inner.store.announce(Change::Transfers);
+        Some(ready)
     }
 
     /// Swaps the versions once Oxel has ended. The caller ends it.
@@ -783,6 +819,7 @@ impl Engine {
             }
         })();
         if let Err(err) = &result {
+            self.inner.handed_off.store(false, std::sync::atomic::Ordering::Release);
             self.inner.set_update(Update::Failed(err.to_string()));
         }
         result
@@ -983,9 +1020,9 @@ mod tests {
         let fail = make_script("fail.sh", "exit 1");
         assert!(run_adopt_helper(&fail, b"[]", Duration::from_secs(5)).is_err());
 
-        let slow = make_script("slow.sh", "sleep 30");
+        let slow = make_script("slow.sh", "exec sleep 30");
         let started = Instant::now();
-        assert!(run_adopt_helper(&slow, b"[]", Duration::from_millis(120)).is_err());
+        assert!(run_adopt_helper(&slow, &vec![0; 1 << 20], Duration::from_millis(120)).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -1039,5 +1076,49 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&ran).unwrap().trim(), "new");
         assert!(!old.exists(), "backup should be removed after successful start");
         assert!(!new.exists(), "staged file should have been moved into place");
+    }
+    #[test]
+    fn handoff_recovers_missing_items_but_never_overwrites_newer_ones() {
+        use github::{
+            auth::Tokens,
+            vault::{MemoryVault, Vault},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let vault = MemoryVault::default();
+        let gate = std::sync::atomic::AtomicBool::new(false);
+        let mut t = Tokens { access: "old".into(), refresh: None, expires_at: None, scopes: String::new() };
+        vault.save(1, &t).unwrap();
+        vault.save(2, &t).unwrap();
+        t.access = "new".into();
+        for reason in ["helper failed", "helper timed out"] {
+            assert!(
+                handoff(
+                    &vault,
+                    dir.path(),
+                    |_| {
+                        vault.save(1, &t).unwrap();
+                        vault.delete(2).unwrap();
+                        Err(reason.into())
+                    },
+                    &gate
+                )
+                .is_err()
+            );
+            assert_eq!(vault.load(1).unwrap(), Some(t.clone()));
+            assert_eq!(vault.load(2).unwrap().unwrap().access, "old");
+            assert!(!gate.load(std::sync::atomic::Ordering::Acquire));
+        }
+        handoff(
+            &vault,
+            dir.path(),
+            |payload| {
+                let entries: Vec<(u64, Tokens)> = serde_json::from_slice(payload).unwrap();
+                assert_eq!(entries.len(), 2);
+                Ok(())
+            },
+            &gate,
+        )
+        .unwrap();
+        assert!(gate.load(std::sync::atomic::Ordering::Acquire));
     }
 }

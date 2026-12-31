@@ -651,6 +651,7 @@ mod tests {
         config.api = "http://127.0.0.1:1".into();
         let desk = Arc::new(crate::gh::Desk::new(store.clone(), &config));
         let inner = crate::Inner {
+            handed_off: Default::default(),
             store: store.clone(),
             desk,
             vault,
