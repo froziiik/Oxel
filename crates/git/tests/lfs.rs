@@ -185,7 +185,7 @@ fn a_local_lfs_remote_transfers_real_objects_and_keeps_unpushed_content() {
     run(&["push", "-qu", "origin", "main"]);
     let clone = |folder: &str| {
         let opts = CloneOptions { skip_lfs: true, ..Default::default() };
-        let copy = Repo::clone_with(remote.to_str().unwrap(), &dir.path().join(folder), &opts, &mut |_| {}).unwrap();
+        let copy = Repo::clone_with(remote.to_str().unwrap(), dir.path().join(folder), &opts, &mut |_| {}).unwrap();
         copy.lfs_install().unwrap();
         copy
     };
