@@ -10864,6 +10864,7 @@ dependencies = [
  "objc2-quick-look-ui",
  "openh264",
  "raw-window-handle",
+ "report",
  "rodio",
  "serde_json",
  "tempfile",

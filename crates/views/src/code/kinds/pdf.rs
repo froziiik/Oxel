@@ -273,6 +273,9 @@ impl Render for PdfView {
                 .border_color(color(p.border_default))
                 .role(Role::Image)
                 .aria_label(format!("Page {}", page + 1))
+                .when(matches!(this.drawn.get(&page), Some((_, None))), |paper| {
+                    paper.bg(color(p.bg_muted)).text_color(color(p.fg_muted)).child("This page can’t be drawn.")
+                })
                 .children(image.map(|image| img(image).size_full().object_fit(ObjectFit::Fill)));
             ui::guards_horizontal_scroll(
                 div().id(("pdf-page", page)).w_full().overflow_x_scroll().restrict_scroll_to_axis(),

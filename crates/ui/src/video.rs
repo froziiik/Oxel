@@ -264,6 +264,10 @@ mod decode {
             }
         }
         let (track_id, track) = found?;
+        scale_frame_dimensions(track.width().into(), track.height().into(), 0)?;
+        if track.timescale() == 0 || track.sample_count() == 0 {
+            return None;
+        }
         let avc1 = track.trak.mdia.minf.stbl.stsd.avc1.as_ref()?;
         let nal_len_size = usize::from((avc1.avcc.length_size_minus_one & 0x03) + 1);
         let mut config_annex_b = Vec::new();
@@ -432,6 +436,14 @@ mod player {
             if !url.starts_with("https://") && !url.starts_with("file://") {
                 return None;
             }
+            let url = url.to_owned();
+            Self::start(move |shared| acquire_source(&url, shared), AudioStream::open)
+        }
+
+        fn start(
+            source: impl FnOnce(&Shared) -> Result<MediaSource, String> + Send + 'static,
+            audio: fn(&Path) -> Option<AudioStream>,
+        ) -> Option<(Self, WakeReceiver)> {
             let (tx, rx) = async_channel::bounded(1);
             let shared = Arc::new(Shared {
                 control: Mutex::new(Control { playing: true, volume: 1.0, ..Control::default() }),
@@ -440,10 +452,14 @@ mod player {
                 frame: Mutex::new(None),
             });
             let worker_shared = shared.clone();
-            let owned_url = url.to_string();
-            let spawned = thread::Builder::new()
-                .name("oxel-media".into())
-                .spawn(move || run_worker(&owned_url, &worker_shared, &tx));
+
+            let spawned = thread::Builder::new().name("oxel-media".into()).spawn(move || {
+                if report::crash::try_decode(|| run_worker(source(&worker_shared), audio, &worker_shared, &tx))
+                    .is_none()
+                {
+                    publish_state(&worker_shared, &tx, PlayerState::Failed("This media file is damaged.".into()));
+                }
+            });
             if spawned.is_err() {
                 return None;
             }
@@ -567,7 +583,11 @@ mod player {
             }
             let mp4 = mp4::Mp4Reader::read_header(BufReader::new(file), size).ok()?;
             let info = probe_h264_track(&mp4)?;
-            if info.sample_count == 0 {
+            let sizes = &mp4.tracks().get(&info.track_id)?.trak.mdia.minf.stbl.stsz;
+            if u64::from(info.sample_count) > size
+                || sizes.sample_size as usize > MAX_SAMPLE_BYTES
+                || sizes.sample_sizes.iter().any(|&n| n as usize > MAX_SAMPLE_BYTES)
+            {
                 return None;
             }
             let decoder = new_h264_decoder(&info)?;
@@ -576,7 +596,8 @@ mod player {
 
         /// Decodes the next video frame, returning `(pts, RenderImage)` or `None` at end of stream.
         fn next_frame(&mut self) -> Option<(Duration, Arc<RenderImage>)> {
-            while self.next_sample <= self.info.sample_count {
+            let limit = self.info.sample_count.min(self.next_sample.saturating_add(MAX_SEEK_DECODE_STEPS));
+            while self.next_sample <= limit {
                 let id = self.next_sample;
                 self.next_sample += 1;
                 let Ok(Some(sample)) = self.mp4.read_sample(self.info.track_id, id) else { continue };
@@ -687,8 +708,13 @@ mod player {
         let _ = wake.try_send(());
     }
 
-    fn run_worker(url: &str, shared: &Shared, wake: &async_channel::Sender<()>) {
-        let source = match acquire_source(url, shared) {
+    fn run_worker(
+        source: Result<MediaSource, String>,
+        open_audio: fn(&Path) -> Option<AudioStream>,
+        shared: &Shared,
+        wake: &async_channel::Sender<()>,
+    ) {
+        let source = match source {
             Ok(s) => s,
             Err(why) => {
                 if !shared.lock_control().stop {
@@ -699,7 +725,11 @@ mod player {
         };
 
         let mut video = VideoStream::open(source.path());
-        let mut audio = AudioStream::open(source.path());
+        let mut audio = open_audio(source.path());
+        let first = video.as_mut().and_then(VideoStream::next_frame);
+        if first.is_none() {
+            video = None;
+        }
 
         if video.is_none() && audio.is_none() {
             publish_state(shared, wake, PlayerState::Failed("this media format isn't supported".into()));
@@ -725,7 +755,7 @@ mod player {
         // Decode and publish the first video frame immediately.
         let mut pending_frame: Option<(Duration, Arc<RenderImage>)> = None;
         if let Some(v) = video.as_mut()
-            && let Some((pts, frame)) = v.next_frame()
+            && let Some((pts, frame)) = first
         {
             position = pts;
             publish_frame(shared, wake, frame);
@@ -918,6 +948,48 @@ mod player {
         }
     }
 
+    #[test]
+    fn closing_silent_video_stops_the_worker_and_removes_the_download() {
+        let mut temp = tempfile::NamedTempFile::new().unwrap();
+        temp.write_all(&super::tests::make_synthetic_mp4(64, 48, 3)).unwrap();
+        let path = temp.path().to_owned();
+        let (player, wake) = MediaPlayer::start(move |_| Ok(MediaSource::Temp(temp)), |_| None).unwrap();
+        while player.state() == PlayerState::Loading {
+            wake.recv_blocking().unwrap();
+        }
+        assert!(matches!(player.state(), PlayerState::Ready { has_video: true, has_audio: false, .. }));
+        assert!(player.take_frame().is_some());
+        drop(player);
+        while wake.recv_blocking().is_ok() {}
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn decoder_panics_wake_the_view_with_a_failure() {
+        let (player, wake) = MediaPlayer::start(|_| panic!("decoder"), |_| None).unwrap();
+        wake.recv_blocking().unwrap();
+        assert!(matches!(player.state(), PlayerState::Failed(_)));
+    }
+
+    #[test]
+    fn audio_only_without_a_device_finishes_loading() {
+        let mut temp = tempfile::NamedTempFile::new().unwrap();
+        temp.write_all(
+            b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0",
+        )
+        .unwrap();
+        let (player, wake) = MediaPlayer::start(
+            move |_| Ok(MediaSource::Temp(temp)),
+            |path| {
+                assert!(rodio::Decoder::new(BufReader::new(File::open(path).unwrap())).is_ok());
+                None
+            },
+        )
+        .unwrap();
+        wake.recv_blocking().unwrap();
+        assert!(matches!(player.state(),PlayerState::Failed(ref why) if why.contains("supported")));
+    }
+
     fn current_clock(audio: Option<&AudioStream>, clock_base: Duration, clock_anchor: Instant) -> Duration {
         if let Some(a) = audio
             && !a.sink.empty()
@@ -965,7 +1037,7 @@ mod tests {
         units
     }
 
-    fn make_synthetic_mp4(width: u16, height: u16, frames: u32) -> Vec<u8> {
+    pub(super) fn make_synthetic_mp4(width: u16, height: u16, frames: u32) -> Vec<u8> {
         let rgb = [32u8, 128, 224].repeat(usize::from(width) * usize::from(height));
         let yuv = YUVBuffer::from_rgb_source(openh264::formats::RgbSliceU8::new(&rgb, (width.into(), height.into())));
         let mut encoder = Encoder::new().unwrap();

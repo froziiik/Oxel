@@ -239,3 +239,6 @@ For a manual check, open a thread in the demo, copy a distinctive word from a co
 Cmd-K. Try the same word on the issue list. Cached matches appear under **On this Mac** and work without
 a network connection. Try clearing that category in Settings on a disposable demo account. Search again
 and check that another account's results and any drafts are still there.
+
+The portable decoder tests build damaged MP4 and PDF samples in memory. Windows and Linux also run the player
+without a sound device, exercise a failing decoder, and wait for the download file to disappear when the player closes.

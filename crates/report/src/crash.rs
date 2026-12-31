@@ -83,6 +83,23 @@ pub fn caught<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Discard a failed decoder and its panic payload. The caller supplies the normal preview error.
+pub fn try_decode<T>(decode: impl FnOnce() -> T) -> Option<T> {
+    panic::catch_unwind(panic::AssertUnwindSafe(|| caught(decode))).ok()
+}
+
+#[test]
+fn a_decoder_panic_does_not_escape_or_keep_reports_suppressed() {
+    assert!(
+        try_decode(|| {
+            assert!(CAUGHT.with(|flag| flag.get()));
+            panic!("bad input")
+        })
+        .is_none()
+    );
+    assert!(!CAUGHT.with(|flag| flag.get()));
+}
+
 /// The kind of page in front, such as "Issue". Never its address.
 pub fn on_page(kind: &str) {
     let kind: String = kind.chars().take_while(char::is_ascii_alphabetic).take(40).collect();

@@ -42,7 +42,7 @@ pub(crate) fn first_frame(url: &str) -> Result<Frame, String> {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn first_frame(url: &str) -> Result<Frame, String> {
-    portable::first_frame(url)
+    report::crash::try_decode(|| portable::first_frame(url)).ok_or("The video is damaged.")?
 }
 
 #[cfg(any(not(target_os = "macos"), test))]
@@ -229,6 +229,18 @@ mod portable {
 
         let (nal_len_size, config_annex_b, sample_count) = {
             let track = mp4.tracks().get(&track_id).ok_or("no video track found")?;
+            let (w, h) = (usize::from(track.width()), usize::from(track.height()));
+            let sizes = &track.trak.mdia.minf.stbl.stsz;
+            if w == 0
+                || h == 0
+                || w > MAX_DECODE_DIM
+                || h > MAX_DECODE_DIM
+                || w * h > MAX_DECODE_PIXELS
+                || sizes.sample_size as usize > MAX_SAMPLE_BYTES
+                || sizes.sample_sizes.iter().any(|&n| n as usize > MAX_SAMPLE_BYTES)
+            {
+                return Err("Unsupported video dimensions or sample size".into());
+            }
             let avc1 = track.trak.mdia.minf.stbl.stsd.avc1.as_ref().ok_or("missing H.264 configuration")?;
             let nal_len_size = usize::from((avc1.avcc.length_size_minus_one & 0x03) + 1);
             let mut cfg = Vec::new();
@@ -399,6 +411,28 @@ mod tests {
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         let decoded = image::load_from_memory(&png).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (64, 48));
+    }
+
+    #[test]
+    fn truncated_and_misreported_video_is_refused() {
+        let bytes = make_synthetic_mp4(64, 48);
+        let refused = |data: &[u8]| {
+            assert!(
+                report::crash::try_decode(|| first_frame_from_reader(Cursor::new(data), data.len() as u64))
+                    .is_none_or(|r| r.is_err())
+            )
+        };
+        for part in 0..12 {
+            refused(&bytes[..bytes.len() * part / 12]);
+        }
+        for (kind, offset, value) in
+            [(b"avc1", 28, 0), (b"avc1", 28, u32::MAX), (b"stsz", 12, 0), (b"stsz", 8, u32::MAX)]
+        {
+            let mut bad = bytes.clone();
+            let pos = bad.windows(4).rposition(|w| w == kind).unwrap() + offset;
+            bad[pos..pos + 4].copy_from_slice(&value.to_be_bytes());
+            refused(&bad);
+        }
     }
 
     #[test]

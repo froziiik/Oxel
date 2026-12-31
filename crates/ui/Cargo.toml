@@ -33,6 +33,7 @@ tempfile = "3"
 
 # Plays videos and audio on Windows and Linux.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+report = { path = "../report" }
 async-channel.workspace = true
 mp4 = "0.14"
 openh264 = { version = "0.9", default-features = false, features = ["source"] }

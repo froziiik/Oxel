@@ -248,13 +248,8 @@ mod pdf {
 
     pub fn pdf_pages(file: &Path) -> Result<Vec<PageSize>, String> {
         let document = open(file)?;
-        let pages: Vec<PageSize> = document
-            .pages()
-            .iter()
-            .take(MAX_PAGES)
-            .map(|page| page.render_dimensions())
-            .filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0. && *h > 0.)
-            .collect();
+        let pages: Vec<PageSize> =
+            document.pages().iter().take(MAX_PAGES).map(|page| page.render_dimensions()).collect();
         if pages.is_empty() { Err("This PDF has no pages.".into()) } else { Ok(pages) }
     }
 
@@ -395,21 +390,25 @@ mod mac {
 
 /// A picture of a kind that only the system knows, as PNG.
 pub fn system_picture(bytes: &[u8]) -> Option<Vec<u8>> {
-    mac::picture(bytes)
+    report::crash::try_decode(|| mac::picture(bytes)).flatten()
 }
 
 /// The sizes of all pages of a PDF, or why it can't be read.
 pub fn pdf_pages(file: &Path) -> Result<Vec<PageSize>, String> {
-    mac::pdf_pages(file)
+    let pages = report::crash::try_decode(|| mac::pdf_pages(file)).ok_or("This PDF is damaged.")??;
+    if pages.iter().any(|&(w, h)| !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. || h / w > 1000.) {
+        return Err("This PDF has invalid page dimensions.".into());
+    }
+    Ok(pages)
 }
 
 /// A page as PNG, about `width` pixels wide.
 pub fn pdf_page(file: &Path, page: usize, width: f32) -> Result<Vec<u8>, String> {
-    mac::pdf_page(file, page, width)
+    report::crash::try_decode(|| mac::pdf_page(file, page, width)).ok_or("This page can’t be drawn.")?
 }
 
 pub fn pdf_text(file: &Path, page: usize) -> String {
-    mac::pdf_text(file, page)
+    report::crash::try_decode(|| mac::pdf_text(file, page)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -461,6 +460,44 @@ mod tests {
         assert!((500..=1300).contains(&size.width), "{size:?}");
         assert!(pdf_text(&file, 0).contains("Flight plan"));
         assert!(pdf_page(&file, 9, 600.).is_err());
+    }
+
+    #[test]
+    fn empty_broken_and_password_protected_documents_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("test.pdf");
+        for (kids, extra, encrypt) in [
+            ("", "", ""),
+            ("3 0 R", "", ""),
+            (
+                "3 0 R",
+                "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >> endobj\n4 0 obj << /Filter /Standard /V 1 /R 2 /P -4 /O (12345678901234567890123456789012) /U (12345678901234567890123456789012) >> endobj",
+                "/Encrypt 4 0 R /ID [<01234567><01234567>]",
+            ),
+        ] {
+            let count = usize::from(!kids.is_empty());
+            let mut body = format!(
+                "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count {count} /Kids [{kids}] >> endobj\n{extra}\n"
+            );
+            let xref = body.len();
+            let mut table = String::from("xref\n0 5\n0000000000 65535 f \n");
+            for id in 1..=4 {
+                if let Some(offset) = body.find(&format!("{id} 0 obj")) {
+                    table.push_str(&format!("{offset:010} 00000 n \n"));
+                } else {
+                    table.push_str("0000000000 00000 f \n");
+                }
+            }
+            body.push_str(&format!("{table}trailer\n<< /Root 1 0 R /Size 5 {encrypt} >>\nstartxref\n{xref}\n%%EOF"));
+            std::fs::write(&file, body).unwrap();
+            if !encrypt.is_empty() {
+                assert!(pdf::pdf_pages(&file).unwrap_err().contains("password"));
+            } else if kids.is_empty() {
+                assert!(pdf::pdf_pages(&file).is_err());
+            } else {
+                assert!(pdf::pdf_page(&file, 0, 200.).is_err());
+            }
+        }
     }
 
     #[test]
