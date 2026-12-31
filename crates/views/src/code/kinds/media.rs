@@ -1,6 +1,4 @@
-//! Video and sound. The system plays them, over the page.
-
-mod preview;
+//! Video and sound, played over the page on macOS, Windows, and Linux.
 
 use std::{path::Path, sync::Arc};
 
@@ -16,8 +14,6 @@ pub struct MediaView {
     name: String,
     sound: bool,
     file: Arc<Path>,
-    preview: Option<Result<Arc<Image>, &'static str>>,
-    loading: bool,
 }
 
 impl MediaView {
@@ -29,20 +25,7 @@ impl MediaView {
         })
         .detach();
         let url = sync::whole::address(file);
-        cx.on_release(|this, cx| {
-            if let Some(Ok(image)) = &this.preview {
-                super::picture::forget(image, cx);
-            }
-        })
-        .detach();
-        Self {
-            file: file.clone(),
-            loading: false,
-            preview: None,
-            url,
-            name: path.rsplit('/').next().unwrap_or(path).into(),
-            sound,
-        }
+        Self { file: file.clone(), url, name: path.rsplit('/').next().unwrap_or(path).into(), sound }
     }
 }
 
@@ -50,45 +33,6 @@ impl Render for MediaView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *cx.palette();
         let middle = || vstack(16.).size_full().items_center().justify_center().p(px(32.));
-        if !cfg!(target_os = "macos") {
-            let file = self.file.clone();
-            let mut content = middle().child(self.name.clone());
-            match &self.preview {
-                Some(Ok(image)) => {
-                    content = content.child(img(image.clone()).w_full().h(px(320.)).object_fit(ObjectFit::Contain))
-                }
-                Some(Err(reason)) => content = content.child(*reason),
-                None if self.loading => content = content.child("Reading first frame…"),
-                None if !self.sound => {
-                    content = content.child(Button::new("preview-video").label("Preview first frame").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            if this.loading {
-                                return;
-                            }
-                            this.loading = true;
-                            let file = this.file.clone();
-                            let work = cx.background_spawn(async move { preview::still(&file) });
-                            cx.spawn(async move |this, cx| {
-                                let frame = work.await;
-                                let _ = this.update(cx, |this, cx| {
-                                    this.preview = Some(frame);
-                                    this.loading = false;
-                                    cx.notify();
-                                });
-                            })
-                            .detach();
-                            cx.notify();
-                        }),
-                    ));
-                }
-                None => {}
-            }
-            return content.child(
-                Button::new("show-media")
-                    .label(ui::mac!("Show in Finder"))
-                    .on_click(move |_, _, cx| cx.reveal_path(&file)),
-            );
-        }
         let play = |shape: (f32, f32)| {
             let url = self.url.clone();
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| embed::open_video(url.clone(), shape, window, cx)
@@ -115,9 +59,17 @@ impl Render for MediaView {
                         .child(embed::play_button()),
                 )
             }
-            Some(Drawing::Failed(why)) => middle()
-                .child(octicon(Octicon::File, p.fg_muted).size(px(28.)))
-                .child(div().text_color(color(p.fg_muted)).child(format!("This video can't be shown: {why}."))),
+            Some(Drawing::Failed(why)) => {
+                let file = self.file.clone();
+                middle()
+                    .child(octicon(Octicon::File, p.fg_muted).size(px(28.)))
+                    .child(div().text_color(color(p.fg_muted)).child(format!("This video can't be shown: {why}.")))
+                    .child(
+                        Button::new("show-media")
+                            .label(ui::mac!("Show in Finder"))
+                            .on_click(move |_, _, cx| cx.reveal_path(&file)),
+                    )
+            }
             None => middle().child(octicon(Octicon::Unmute, p.fg_muted).size(px(28.))).child(self.name.clone()).child(
                 Button::new("play-sound").primary().icon(Octicon::Play).label("Play").on_click(play((560., 64.))),
             ),
