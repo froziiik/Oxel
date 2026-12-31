@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       windows:
-        description: Windows (library, binary and git tests)
+        description: Windows (clippy, workspace tests)
         type: boolean
         default: false
 
@@ -150,6 +150,10 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: taiki-e/install-action@nextest
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -159,9 +163,8 @@ jobs:
           cache-on-failure: "true"
           key: ci-windows
 
-      # Only run portable integration suites here.
-      - name: Build and test
-        run: cargo test --workspace --lib --bins --locked
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Git history, reflog and stash integration
-        run: cargo test --locked -p git --test graph --test positions --test stashes
+      - name: Test
+        run: cargo nextest run --workspace --locked --no-fail-fast
