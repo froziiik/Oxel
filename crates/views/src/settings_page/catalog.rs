@@ -50,6 +50,11 @@ pub const NON_ROW_SECTIONS: &[SectionMeta] = &[
         description: "Customize in-app keyboard shortcuts and the global shortcut.",
     },
     SectionMeta {
+        section: AppSettings::Dependencies,
+        headings: &["Dependencies", "Git", "Git LFS", "GitHub CLI", "gh", "Package manager", "Install"],
+        description: "Check whether Git, Git LFS and GitHub CLI are installed and install missing tools.",
+    },
+    SectionMeta {
         section: AppSettings::Advanced,
         headings: &["Settings file", "What opens in the browser"],
         description: "Open settings.toml and see links that still open in the browser.",
@@ -1037,6 +1042,11 @@ mod tests {
         let diag = NON_ROW_SECTIONS.iter().find(|s| s.section == AppSettings::Diagnostics).unwrap();
         assert!(matches_section(diag, "crash reports"));
         assert!(matches_section(diag, "diagnostics"));
+
+        let deps = NON_ROW_SECTIONS.iter().find(|s| s.section == AppSettings::Dependencies).unwrap();
+        assert!(matches_section(deps, "git lfs"));
+        assert!(matches_section(deps, "gh"));
+        assert!(matches_section(deps, "dependencies"));
     }
 
     #[test]
