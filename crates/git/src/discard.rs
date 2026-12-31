@@ -171,6 +171,7 @@ impl Repo {
             return Err(e.into());
         }
         #[cfg(windows)]
+        #[expect(clippy::permissions_set_readonly_false, reason = "it only makes files world-writable on Unix")]
         if let Some(meta) = &existing_meta
             && meta.permissions().readonly()
         {

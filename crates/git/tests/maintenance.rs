@@ -67,6 +67,10 @@ fn age(w: &World) {
                         fs::Permissions::from_mode(orig.mode() | 0o200)
                     };
                     #[cfg(not(unix))]
+                    #[expect(
+                        clippy::permissions_set_readonly_false,
+                        reason = "it only makes files world-writable on Unix"
+                    )]
                     let writable = {
                         let mut p = orig.clone();
                         p.set_readonly(false);
