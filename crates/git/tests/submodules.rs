@@ -87,7 +87,7 @@ fn it_is_fetched_only_when_asked_and_follows_its_pointer() {
     let sub = only(&w);
     assert_eq!((&*sub.name, &*sub.path, &sub.wanted), ("deps/lib", "deps/lib", &two));
     assert_eq!((sub.present.clone(), sub.committed.as_ref()), (None, Some(&two)));
-    assert_eq!(sub.address, w.root.join("lib").display().to_string());
+    assert_eq!(Path::new(&sub.address), w.root.join("lib"));
     assert!(!sub.elsewhere && sub.is_behind());
     assert!(!w.work.join(".git/modules").exists());
 
