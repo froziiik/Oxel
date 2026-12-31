@@ -97,7 +97,7 @@ pub use tags::{NewTag, Note, RemoteTag};
 pub use tidy::{Cleaned, OnlyHere, Trash, Untracked};
 pub use undo::{Moved, Snapshot, UndoEntry};
 pub use wiki::{Author, Login, Wiki, WikiCommit, WikiFile};
-pub use worktrees::{RemovedWorktree, Unsaved, Worktree, WorktreeFrom, folder_size};
+pub use worktrees::{RemovedWorktree, Unsaved, Worktree, WorktreeFrom, folder_size, same_folder};
 
 #[derive(Debug, Error)]
 pub enum GitError {

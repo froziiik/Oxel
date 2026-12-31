@@ -213,7 +213,8 @@ impl Repo {
         if !real.starts_with(self.path().canonicalize().ok()?) || !real.join(".git").exists() {
             return None;
         }
-        Repo::open(real).ok()
+        // Git doesn't take the prefix `\\?\` of a real path on Windows.
+        Repo::open(dunce::simplified(&real)).ok()
     }
 
     fn pointer(&self, list: &[&str], path: &str) -> Result<Option<String>> {
