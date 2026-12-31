@@ -5,14 +5,17 @@ Usage: tools/measure.py [--offline] [--json FILE]     OXEL_HOME picks the cache.
        tools/measure.py --demo [--check]              Ten tabs on testkit's demo GitHub.
        tools/measure.py --large [--check]             Scrolls very long pages of the demo and times their frames.
        tools/measure.py --rounds 100 [--check]        Goes through the ten tabs so often and compares the memory.
-Close other busy programs first. --offline runs the app in a sandbox without any network.
+Close other busy programs first. --offline runs the app in a sandbox without any network (macOS only).
 These three need `cargo build --release -p oxel -p testkit`. --check fails above the limits below.
 """
-import argparse, json, os, re, select, signal, sqlite3, subprocess, sys, tempfile, time
+import argparse, ctypes, json, os, re, sqlite3, subprocess, sys, tempfile, time
+from queue import Empty, Queue
+from threading import Thread
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.path.join(ROOT, "target/release/oxel")
-DEMO = os.path.join(ROOT, "target/release/demo")
+EXE = ".exe" if os.name == "nt" else ""
+APP = os.path.join(ROOT, "target", "release", f"oxel{EXE}")
+DEMO = os.path.join(ROOT, "target", "release", f"demo{EXE}")
 PORT = 4790
 
 # The targets are 500 ms, 50 ms, 250 MB and 0.5%. The times leave room for CI's slow, shared Macs,
@@ -44,10 +47,26 @@ LARGE = {
 }
 
 
+def _pump(stream, out):
+    try:
+        for text in stream:
+            out.put(text)
+    finally:
+        out.put(None)
+
+
+def _start_reader(proc):
+    lines = Queue()
+    Thread(target=_pump, args=(proc.stdout, lines), daemon=True).start()
+    return lines
+
+
 def line(app, wait=30):
     """The next line the app prints, or a clear failure instead of hanging."""
-    ready, _, _ = select.select([app.stdout], [], [], wait)
-    text = app.stdout.readline() if ready else ""
+    try:
+        text = app._lines.get(timeout=wait)
+    except Empty:
+        text = None
     if not text:
         app.kill()
         sys.exit(f"The app printed nothing for {wait} seconds.")
@@ -58,10 +77,20 @@ def launch(offline=False, **extra):
     env = {**os.environ, "OXEL_READ_ONLY": "1", "OXEL_TIMING": "1", **extra}
     command = [APP]
     if offline:
+        if sys.platform != "darwin":
+            sys.exit("--offline uses macOS sandbox-exec and is only supported on macOS.")
         command = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", APP]
-    # Unbuffered, so `select` in `line` sees everything there is.
-    app = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
-    app.stdout = os.fdopen(os.dup(app.stdout.fileno()), "r", buffering=1)
+    app = subprocess.Popen(
+        command,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    app._lines = _start_reader(app)
     found = re.search(r"after (\d+) ms with (\d+)", line(app))
     if not found:
         app.kill()
@@ -75,15 +104,129 @@ def stop(app):
     time.sleep(0.5)
 
 
+if os.name == "nt":
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _PROCESS_VM_READ = 0x0010
+
+    class _FILETIME(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+    class _PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+        _fields_ = [
+            ("cb", ctypes.c_uint32),
+            ("PageFaultCount", ctypes.c_uint32),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+            ("PrivateUsage", ctypes.c_size_t),
+        ]
+
+    _kernel32 = ctypes.windll.kernel32
+    _kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    _kernel32.OpenProcess.restype = ctypes.c_void_p
+    _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    _kernel32.CloseHandle.restype = ctypes.c_int
+    _kernel32.GetProcessTimes.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+    ]
+    _kernel32.GetProcessTimes.restype = ctypes.c_int
+    _kernel32.K32GetProcessMemoryInfo.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_PROCESS_MEMORY_COUNTERS_EX),
+        ctypes.c_uint32,
+    ]
+    _kernel32.K32GetProcessMemoryInfo.restype = ctypes.c_int
+
+    def _filetime_seconds(ft):
+        return ((ft.dwHighDateTime << 32) | ft.dwLowDateTime) / 1e7
+
+    def _win_open_process(pid, access):
+        handle = _kernel32.OpenProcess(access, 0, pid)
+        if not handle:
+            raise OSError(f"OpenProcess failed for pid {pid}")
+        return handle
+
+
+def _parse_linux_stat_cpu(stat_text, clk_tck):
+    fields = stat_text.rsplit(")", 1)[1].split()
+    utime = int(fields[11])
+    stime = int(fields[12])
+    return (utime + stime) / clk_tck
+
+
+def _parse_linux_memory_kb(lines, keys):
+    for key in keys:
+        for entry in lines:
+            if entry.startswith(key):
+                return int(entry.split()[1])
+    return None
+
+
 def cpu_seconds(pid):
-    minutes, seconds = subprocess.check_output(["ps", "-o", "cputime=", "-p", str(pid)], text=True).strip().split(":")[-2:]
-    return int(minutes) * 60 + float(seconds)
+    if sys.platform == "darwin":
+        parts = subprocess.check_output(["ps", "-o", "cputime=", "-p", str(pid)], text=True).strip().split(":")
+        total = 0.0
+        for part in parts:
+            total = total * 60.0 + float(part)
+        return total
+    if sys.platform.startswith("linux"):
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            return _parse_linux_stat_cpu(f.read(), os.sysconf("SC_CLK_TCK"))
+    if os.name == "nt":
+        handle = _win_open_process(pid, _PROCESS_QUERY_LIMITED_INFORMATION)
+        try:
+            creation, exit_t, kernel, user = _FILETIME(), _FILETIME(), _FILETIME(), _FILETIME()
+            if not _kernel32.GetProcessTimes(
+                handle, ctypes.byref(creation), ctypes.byref(exit_t), ctypes.byref(kernel), ctypes.byref(user)
+            ):
+                raise OSError(f"GetProcessTimes failed for pid {pid}")
+            return _filetime_seconds(kernel) + _filetime_seconds(user)
+        finally:
+            _kernel32.CloseHandle(handle)
+    raise RuntimeError(f"Unsupported platform for CPU measurement: {sys.platform}")
 
 
 def footprint_mb(pid):
-    text = subprocess.check_output(["footprint", "-p", str(pid)], text=True, stderr=subprocess.DEVNULL)
-    number, unit = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", text).groups()
-    return float(number) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[unit]
+    if sys.platform == "darwin":
+        text = subprocess.check_output(["footprint", "-p", str(pid)], text=True, stderr=subprocess.DEVNULL)
+        number, unit = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", text).groups()
+        return float(number) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[unit]
+    if sys.platform.startswith("linux"):
+        for path, keys in (
+            (f"/proc/{pid}/smaps_rollup", ("Pss:", "Rss:")),
+            (f"/proc/{pid}/status", ("VmRSS:",)),
+        ):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    kb = _parse_linux_memory_kb(f.read().splitlines(), keys)
+            except OSError:
+                continue
+            if kb is not None:
+                return kb / 1024.0
+        raise RuntimeError(f"Could not read memory usage for pid {pid}")
+    if os.name == "nt":
+        try:
+            handle = _win_open_process(pid, _PROCESS_QUERY_LIMITED_INFORMATION | _PROCESS_VM_READ)
+        except OSError:
+            handle = _win_open_process(pid, _PROCESS_QUERY_LIMITED_INFORMATION)
+        try:
+            counters = _PROCESS_MEMORY_COUNTERS_EX()
+            counters.cb = ctypes.sizeof(counters)
+            if not _kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                raise OSError(f"K32GetProcessMemoryInfo failed for pid {pid}")
+            return counters.WorkingSetSize / (1024 * 1024)
+        finally:
+            _kernel32.CloseHandle(handle)
+    raise RuntimeError(f"Unsupported platform for memory measurement: {sys.platform}")
 
 
 def idle_cpu(app, seconds):
@@ -126,16 +269,37 @@ class Demo:
         self.home = self.dir.name
         self.env = {"OXEL_HOME": self.home, "OXEL_GITHUB": f"http://127.0.0.1:{PORT}", "OXEL_FAKE_TOKENS": "1:demo-1"}
         server = {**os.environ, "DEMO_LONG_LOG": "100000"}
-        self.server = subprocess.Popen([DEMO, str(PORT)], env=server, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        self.server.stdout.readline()
+        self.server = subprocess.Popen(
+            [DEMO, str(PORT)],
+            env=server,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        ready = _start_reader(self.server)
+        try:
+            started = ready.get(timeout=30)
+        except Empty:
+            started = None
+        if not started:
+            self.server.kill()
+            self.server.wait()
+            self.dir.cleanup()
+            sys.exit("Demo server did not start within 30 seconds.")
         app, _, _ = launch(**self.env)
         time.sleep(4)  # the first sync
         stop(app)
         return self
 
     def __exit__(self, *_):
-        self.server.send_signal(signal.SIGTERM)
-        self.server.wait()
+        self.server.terminate()
+        try:
+            self.server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.server.kill()
+            self.server.wait()
         self.dir.cleanup()
 
     def open(self, routes, timing):
@@ -204,26 +368,31 @@ def rounds(count):
     return {"page_changes": count * len(TABS), "after_100_mb": round(memory[0], 1), "after_all_mb": round(memory[1], 1), "grown_mb": round(memory[1] - memory[0], 1)}
 
 
-args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-args.add_argument("--offline", action="store_true")
-args.add_argument("--demo", action="store_true")
-args.add_argument("--large", action="store_true")
-args.add_argument("--rounds", type=int)
-args.add_argument("--check", action="store_true")
-args.add_argument("--json")
-args = args.parse_args()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--large", action="store_true")
+    parser.add_argument("--rounds", type=int)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--json")
+    args = parser.parse_args()
 
-if args.large:
-    result = large()
-elif args.rounds:
-    result = rounds(args.rounds)
-else:
-    result = demo() if args.demo else real(args.offline)
-print(json.dumps(result))
-if args.json:
-    with open(args.json, "w") as f:
-        json.dump(result, f)
-if args.check:
-    over = [f"{name} is {result[name]}, the limit is {limit}" for name, limit in LIMITS.items() if result.get(name, 0) > limit]
-    if over:
-        sys.exit("Too slow or too big: " + "; ".join(over))
+    if args.large:
+        result = large()
+    elif args.rounds:
+        result = rounds(args.rounds)
+    else:
+        result = demo() if args.demo else real(args.offline)
+    print(json.dumps(result))
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(result, f)
+    if args.check:
+        over = [f"{name} is {result[name]}, the limit is {limit}" for name, limit in LIMITS.items() if result.get(name, 0) > limit]
+        if over:
+            sys.exit("Too slow or too big: " + "; ".join(over))
+
+
+if __name__ == "__main__":
+    main()
