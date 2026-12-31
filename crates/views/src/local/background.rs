@@ -3,7 +3,6 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -11,7 +10,7 @@ use git::{QuietFetch, Repo};
 use gpui_kit::{prelude::*, *};
 
 use super::{BusyOp, LocalPage};
-use crate::{hub, pace::on_battery};
+use crate::hub;
 
 /// How often a page looks whether it's time.
 const LOOK: Duration = Duration::from_secs(60);
@@ -44,21 +43,6 @@ fn due(last: Option<(Duration, bool)>, every: u32) -> bool {
     every > 0 && last.is_none_or(long_ago)
 }
 
-/// The battery's charge in what `pmset -g batt` prints.
-fn charge(printed: &str) -> Option<u8> {
-    let (before, _) = printed.split_once('%')?;
-    before.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
-}
-
-/// Whether there is power for work nobody asked for. A battery that can't be read counts as empty.
-fn has_power() -> bool {
-    if !on_battery() {
-        return true;
-    }
-    let printed = Command::new("/usr/bin/pmset").args(["-g", "batt"]).output();
-    printed.is_ok_and(|out| charge(&String::from_utf8_lossy(&out.stdout)).is_some_and(|c| c >= ENOUGH))
-}
-
 impl LocalPage {
     /// Looks once a minute, as long as the page is there.
     pub(super) fn fetch_by_itself(&self, cx: &mut Context<Self>) {
@@ -67,7 +51,7 @@ impl LocalPage {
                 cx.background_executor().timer(LOOK).await;
                 let Ok(repo) = this.update(cx, |this, cx| this.start_quiet_fetch(cx)) else { return };
                 let Some(repo) = repo else { continue };
-                let work = cx.background_spawn(async move { has_power().then(|| repo.fetch_quietly()) });
+                let work = cx.background_spawn(async move { sync::power::lasts(ENOUGH).then(|| repo.fetch_quietly()) });
                 let done = work.await;
                 if this.update(cx, |this, cx| this.fetched_quietly(done, cx)).is_err() {
                     return;
@@ -127,6 +111,7 @@ impl LocalPage {
 #[cfg(test)]
 mod tests {
     use core::prelude::v1::test;
+    use std::process::Command;
 
     use super::*;
 
@@ -138,15 +123,6 @@ mod tests {
         assert!(!due(Some((minutes(9), false)), 10));
         assert!(due(Some((minutes(10), false)), 10));
         assert!(!due(Some((minutes(600), true)), 10), "it would need a password");
-    }
-
-    #[test]
-    fn the_battery_is_read() {
-        let printed =
-            "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=123)\t49%; discharging; 3:12 remaining";
-        assert_eq!(charge(printed), Some(49));
-        assert_eq!(charge(" -InternalBattery-0 (id=123)\t100%; charged"), Some(100));
-        assert_eq!(charge("Now drawing from 'AC Power'"), None);
     }
 
     #[test]

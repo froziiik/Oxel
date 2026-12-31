@@ -48,6 +48,11 @@ pub fn plugged_in_cached() -> bool {
     value
 }
 
+/// Whether the battery has at least this share, in percent, or isn't in use. One that can't be read counts as empty.
+pub fn lasts(enough: u8) -> bool {
+    plugged_in() || battery().is_some_and(|charge| charge >= enough)
+}
+
 /// The charge in percent while on battery.
 #[cfg(target_os = "macos")]
 fn battery() -> Option<u8> {
