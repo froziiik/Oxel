@@ -74,8 +74,7 @@ pub(crate) fn quiet(program: impl AsRef<OsStr>) -> Command {
 pub(crate) fn base_command(cwd: &Path, read_only: bool) -> Command {
     let mut cmd = quiet("git");
     cmd.current_dir(cwd).env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true").env("LC_ALL", "C");
-    #[cfg(unix)]
-    if let Some(path) = extra_unix_path() {
+    if let Some(path) = extra_path() {
         cmd.env("PATH", path);
     }
     crate::signing::never_ask(&mut cmd);
@@ -85,14 +84,36 @@ pub(crate) fn base_command(cwd: &Path, read_only: bool) -> Command {
     cmd
 }
 
+/// An app from the Dock isn't told of these.
 #[cfg(unix)]
-fn extra_unix_path() -> Option<OsString> {
+fn more_places() -> Vec<std::path::PathBuf> {
+    let mut places = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    places.extend(std::env::home_dir().map(|home| home.join(".local/bin")));
+    places
+}
+
+/// Windows tells only new programs of a Git or Git LFS that was installed while Oxel runs.
+#[cfg(windows)]
+fn more_places() -> Vec<std::path::PathBuf> {
+    let known = [
+        ("ProgramFiles", r"Git\cmd"),
+        ("ProgramFiles", "Git LFS"),
+        ("LOCALAPPDATA", r"Programs\Git\cmd"),
+        ("LOCALAPPDATA", r"Microsoft\WinGet\Links"),
+        ("USERPROFILE", r"scoop\shims"),
+    ];
+    let folder = |(name, inner)| {
+        let base = std::env::var_os(name).map(std::path::PathBuf::from).filter(|dir| dir.is_absolute())?;
+        Some(base.join(inner)).filter(|dir| dir.is_dir())
+    };
+    known.into_iter().filter_map(folder).collect()
+}
+
+/// `PATH` with the places that this process may not have been told of. `None` if they are all in it.
+fn extra_path() -> Option<OsString> {
     let mut dirs: Vec<std::path::PathBuf> =
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    let mut extras = vec![std::path::PathBuf::from("/opt/homebrew/bin"), std::path::PathBuf::from("/usr/local/bin")];
-    if let Some(home) = std::env::home_dir() {
-        extras.push(home.join(".local/bin"));
-    }
+    let extras = more_places();
     let mut changed = false;
     for extra in extras {
         if !dirs.iter().any(|d| d == &extra) {

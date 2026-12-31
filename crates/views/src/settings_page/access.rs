@@ -13,6 +13,14 @@ use crate::{
     sign_in::SignInAgain,
 };
 
+const GH: &str = if cfg!(target_os = "macos") {
+    "/opt/homebrew/bin/gh"
+} else if cfg!(windows) {
+    r"C:\Program Files\GitHub CLI\gh.exe"
+} else {
+    "/usr/bin/gh"
+};
+
 pub struct Access {
     gh_input: Entity<InputState>,
 }
@@ -20,7 +28,7 @@ pub struct Access {
 impl Access {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = hub(cx).read(cx).settings.gh.path.clone();
-        let gh_input = cx.new(|cx| InputState::new(window, cx).placeholder("/opt/homebrew/bin/gh").default_value(path));
+        let gh_input = cx.new(|cx| InputState::new(window, cx).placeholder(GH).default_value(path));
         cx.subscribe_in(&gh_input, window, |_, input, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                 let path = input.read(cx).value().trim().to_string();

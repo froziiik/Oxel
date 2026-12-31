@@ -673,6 +673,7 @@ fn probe_gh(custom_path: &str, extra_path: Option<&OsStr>) -> ToolStatus {
         raw => {
             let expanded = raw
                 .strip_prefix("~/")
+                .or_else(|| raw.strip_prefix("~\\").filter(|_| cfg!(windows)))
                 .and_then(|rest| std::env::home_dir().map(|h| h.join(rest)))
                 .unwrap_or_else(|| PathBuf::from(raw));
             is_program(&expanded).then_some(expanded)
@@ -694,8 +695,7 @@ fn probe_gh(custom_path: &str, extra_path: Option<&OsStr>) -> ToolStatus {
 }
 
 fn find_git_binary() -> Option<PathBuf> {
-    let dirs = git_search_dirs();
-    let candidates = candidate_paths("git", &dirs);
+    let candidates = candidate_paths("git", &extra_search_dirs());
     for path in candidates {
         if !is_program(&path) {
             continue;
@@ -709,22 +709,6 @@ fn find_git_binary() -> Option<PathBuf> {
         return Some(path);
     }
     None
-}
-
-#[cfg(windows)]
-fn git_search_dirs() -> Vec<PathBuf> {
-    let mut dirs = extra_search_dirs();
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let base = PathBuf::from(pf).join("Git");
-        dirs.push(base.join("cmd"));
-        dirs.push(base.join("bin"));
-    }
-    dirs
-}
-
-#[cfg(not(windows))]
-fn git_search_dirs() -> Vec<PathBuf> {
-    extra_search_dirs()
 }
 
 #[cfg(target_os = "macos")]
@@ -772,6 +756,18 @@ fn extra_search_dirs() -> Vec<PathBuf> {
         dirs.push(home.join(".local/bin"));
         #[cfg(windows)]
         dirs.push(home.join("scoop").join("shims"));
+    }
+    // Windows tells only new programs of a changed `PATH`, so Oxel looks itself for what was just installed.
+    #[cfg(windows)]
+    for (variable, inner) in [
+        ("ProgramFiles", r"Git\cmd"),
+        ("ProgramFiles", r"Git\bin"),
+        ("ProgramFiles", "Git LFS"),
+        ("ProgramFiles", "GitHub CLI"),
+        ("LOCALAPPDATA", r"Programs\Git\cmd"),
+        ("LOCALAPPDATA", r"Microsoft\WinGet\Links"),
+    ] {
+        dirs.extend(std::env::var_os(variable).map(|base| PathBuf::from(base).join(inner)).filter(|d| d.is_absolute()));
     }
     dirs
 }
@@ -1022,6 +1018,16 @@ mod tests {
         let text = "\nline 1\n\nline 2\nline 3\nline 4\n";
         assert_eq!(last_lines(text, 2), "line 3\nline 4");
         assert_eq!(last_lines(text, 10), "line 1\nline 2\nline 3\nline 4");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tool_is_looked_for_where_its_installer_puts_it() {
+        let programs = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
+        let dirs = extra_search_dirs();
+        for folder in [r"Git\cmd", "Git LFS", "GitHub CLI"] {
+            assert!(dirs.contains(&programs.join(folder)), "{folder}");
+        }
     }
 
     #[gpui_kit::test]

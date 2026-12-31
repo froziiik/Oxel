@@ -57,7 +57,7 @@ pub fn explain(error: &str) -> Option<Refusal> {
 fn advice(error: &str) -> Option<(&str, &str)> {
     let (text, command) = error.split_once(". Run `")?;
     let command = command.strip_suffix('`')?;
-    ["gh auth ", "brew "].iter().any(|start| command.starts_with(start)).then_some((text, command))
+    ["gh auth ", "brew ", "winget "].iter().any(|start| command.starts_with(start)).then_some((text, command))
 }
 
 /// The organization that keeps Oxel out, if this is what the error says.
