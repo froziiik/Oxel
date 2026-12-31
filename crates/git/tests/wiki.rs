@@ -98,6 +98,11 @@ fn files_with_folders_non_ascii_colon_and_case_variants() {
     assert_ne!(upper, lower);
     assert_eq!(wiki.read(&upper).unwrap(), b"upper\n");
     assert_eq!(wiki.read(&lower).unwrap(), b"lower\n");
+
+    let author = Author { name: "Mona Dev".into(), email: "mona@acme.example".into() };
+    let edited = wiki.commit(&head, &[("a:b.md".into(), Some(b"edited\n".to_vec()))], "Edit", &author).unwrap();
+    assert_eq!(wiki.read(&wiki.blob_of(&edited, "a:b.md").unwrap().unwrap()).unwrap(), b"edited\n");
+    assert_eq!(wiki.files(&edited).unwrap().len(), 5);
 }
 
 #[test]

@@ -200,6 +200,8 @@ impl Wiki {
         cmd.env("GIT_ALLOW_PROTOCOL", "http:https");
         // The user's own hooks have no business here, and must not see the token.
         cmd.args(["-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false"]);
+        // Pages may have names that Windows has no files for, such as `a:b.md`. They only go into an index, never on disk.
+        cmd.args(["-c", "core.protectNTFS=false"]);
         cmd.args(["-c", "http.lowSpeedLimit=500", "-c", "http.lowSpeedTime=30"]);
         // Forgets the helpers of the user's own git, so that nothing is saved or asked there.
         cmd.args(["-c", "credential.helper="]);

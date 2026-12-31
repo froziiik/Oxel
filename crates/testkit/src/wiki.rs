@@ -65,6 +65,8 @@ impl Wikis {
             ("uploadpack.allowFilter", "true"),
             ("uploadpack.allowAnySHA1InWant", "true"),
             ("http.receivepack", "true"),
+            // GitHub has pages that Windows has no file names for, such as `a:b.md`.
+            ("core.protectNTFS", "false"),
         ] {
             git_in(&dir, &["config", key, val]);
         }
