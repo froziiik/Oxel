@@ -329,3 +329,71 @@ fn disabled_hover_card_kind_skips_requests_and_closes_visible_card(cx: &mut Test
     draw(cx);
     assert_eq!(shown(cx), None);
 }
+
+#[gpui_kit::test]
+fn organization_hover_card_displays_from_pointed_route(cx: &mut TestAppContext) {
+    struct OrgLink;
+    impl Render for OrgLink {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let el = div().absolute().left(px(40.)).top(px(40.)).w(px(60.)).h(px(20.));
+            div().size_full().child(pointed_route(el, 1, &Route::profile("acme"))).child(cards(cx))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let github = testing::demo(dir.path(), cx);
+    until(cx, "the first contact", |_| !github.requests().is_empty());
+    let (_, cx) = cx.add_window_view(|_, _| OrgLink);
+    draw(cx);
+
+    go(point(px(50.), px(50.)), cx);
+    wait(550, cx);
+    until_shown("acme", cx);
+
+    let is_org = cx.update(|_, cx| match cards(cx).read(cx).known(cx) {
+        Some((_, Card::Person(person))) => person.organization,
+        other => panic!("expected organization card, got {other:?}"),
+    });
+    assert!(is_org);
+}
+
+#[gpui_kit::test]
+fn user_profile_organization_avatar_and_company_show_org_hover_cards(cx: &mut TestAppContext) {
+    struct ProfileWithCards(Entity<crate::ProfilePage>);
+    impl Render for ProfileWithCards {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone()).child(cards(cx))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let github = testing::demo(dir.path(), cx);
+    until(cx, "the first contact", |_| !github.requests().is_empty());
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let page = cx.new(|cx| crate::ProfilePage::new(1, "mona-dev".into(), ProfileTab::Overview, window, cx));
+        ProfileWithCards(page)
+    });
+
+    // Wait for the profile to load and render both the `@acme` company link and the Organizations grid.
+    for _ in 0..300 {
+        draw(cx);
+        if cx.debug_bounds("profile-org-0").is_some() && cx.debug_bounds("profile-company").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let org_pos = cx.debug_bounds("profile-org-0").expect("organization avatar is drawn").center();
+    let company_pos = cx.debug_bounds("profile-company").expect("company link is drawn").center();
+
+    go(org_pos, cx);
+    wait(550, cx);
+    until_shown("acme", cx);
+
+    go(AWAY, cx);
+    wait(300, cx);
+    assert_eq!(shown(cx), None);
+
+    go(company_pos, cx);
+    wait(550, cx);
+    until_shown("acme", cx);
+}

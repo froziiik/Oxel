@@ -562,8 +562,15 @@ impl ProfilePage {
             let org = company.strip_prefix('@').filter(|rest| !rest.contains([' ', '@', '/']));
             out.push(match org {
                 Some(org) => {
-                    let line = Self::fact(Octicon::Organization, strong(company.clone()), cx).id("company");
-                    leads_to(line.aria_label(company.clone()), self.account, Route::profile(org)).into_any_element()
+                    let line = Self::fact(Octicon::Organization, strong(company.clone()), cx)
+                        .id("company")
+                        .debug_selector(|| "profile-company".into());
+                    let link = leads_to(line.aria_label(company.clone()), self.account, Route::profile(org));
+                    if has_profile(org) {
+                        cards::pointed(link, self.account, Subject::Person { login: org.to_owned() }).into_any_element()
+                    } else {
+                        link.into_any_element()
+                    }
                 }
                 None => Self::fact(Octicon::Organization, company.clone(), cx).into_any_element(),
             });
@@ -698,15 +705,21 @@ impl ProfilePage {
                 let tip = name.clone();
                 let square = div()
                     .id(("org", i))
+                    .debug_selector(move || format!("profile-org-{i}"))
                     .aria_label(name)
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
-                leads_to(square, self.account, Route::profile(&org.login)).child(picture(
+                let square = leads_to(square, self.account, Route::profile(&org.login)).child(picture(
                     self.account,
                     &org.avatar_url,
                     32.,
                     6.,
                     cx,
-                ))
+                ));
+                if has_profile(&org.login) {
+                    cards::pointed(square, self.account, Subject::Person { login: org.login.clone() })
+                } else {
+                    square
+                }
             })
             .collect();
         vstack(16.)

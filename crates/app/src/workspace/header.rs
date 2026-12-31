@@ -134,7 +134,8 @@ impl Workspace {
         let account = tab.place.account;
         let crumb = |id: &'static str, text: String, route: Route, last: bool, cx: &mut Context<Self>| {
             let menu_route = route.clone();
-            views::link_menu(
+            let card_route = route.clone();
+            let el = views::link_menu(
                 div()
                     .id(id)
                     .role(Role::Link)
@@ -155,7 +156,8 @@ impl Workspace {
                 let how = if e.modifiers().secondary(cx) { How::Background } else { How::Here };
                 this.open(place, how, window, cx);
             }))
-            .child(text)
+            .child(text);
+            views::pointed_route(el, account, &card_route)
         };
         let row = div().flex().items_center().min_w_0().text_size(px(14.));
         if let Some((repo, _)) = tab.place.route.section() {

@@ -103,6 +103,14 @@ pub(crate) fn pointed<E: ParentElement>(el: E, account: u64, subject: Subject) -
     )
 }
 
+/// Shows a card about `route` when the pointer rests on `el`, if that route has a card.
+pub fn pointed_route<E: ParentElement>(el: E, account: u64, route: &Route) -> E {
+    match of(route) {
+        Some(subject) => pointed(el, account, subject),
+        None => el,
+    }
+}
+
 /// The pointer moved on something that has a card.
 pub(crate) fn over(
     account: u64,

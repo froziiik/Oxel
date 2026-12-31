@@ -12,6 +12,7 @@ use super::{FRESH, Paged, end_row, face_row, line, my_teams, permission_word, so
 use crate::{
     Page, Route,
     bits::{counter, heading, hstack, leads_to, page_column, strong, tag, vstack},
+    cards::{self, Subject},
     code::state_box,
     hub, picture,
     route::TeamTab,
@@ -171,7 +172,11 @@ impl TeamPage {
                     .aria_label(repo.name_with_owner.clone())
                     .hover(|s| s.text_color(color(p.fg_link)))
                     .child(strong(repo.name_with_owner.clone()));
-                let title = leads_to(title, self.account, Route::Repo(repo.name_with_owner.clone()));
+                let title = cards::pointed(
+                    leads_to(title, self.account, Route::Repo(repo.name_with_owner.clone())),
+                    self.account,
+                    Subject::Repo { repo: repo.name_with_owner.clone() },
+                );
                 let small = || div().text_size(px(12.)).text_color(color(p.fg_muted));
                 let when = Some(&repo.updated_at).filter(|t| !t.is_empty());
                 line(cx)
@@ -209,10 +214,10 @@ impl TeamPage {
             let name = if above.name.is_empty() { &above.slug } else { &above.name };
             let link = div().id("above").aria_label(name.clone()).text_color(color(p.fg_link)).child(name.clone());
             let route = Route::Team { org: self.org.clone(), slug: above.slug.clone(), tab: TeamTab::default() };
-            hstack(4.).text_size(px(12.)).text_color(color(p.fg_muted)).child("Part of").child(leads_to(
-                link,
+            hstack(4.).text_size(px(12.)).text_color(color(p.fg_muted)).child("Part of").child(cards::pointed(
+                leads_to(link, self.account, route),
                 self.account,
-                route,
+                Subject::Team { org: self.org.clone(), slug: above.slug.clone() },
             ))
         });
         let tabs = [
