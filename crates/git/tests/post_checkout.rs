@@ -1,9 +1,9 @@
 //! A `post-checkout` hook that fails, as the one of LFS does without `git-lfs`. Git then ends with an error although
 //! everything is checked out.
-#![cfg(unix)]
 
 use git::{Repo, Verdict, WorktreeFrom};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -42,6 +42,7 @@ fn world() -> (TempDir, PathBuf, Repo) {
     let hook = work.join(".git/hooks/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(&hook, "#!/bin/sh\necho 'git-lfs was not found' >&2\nexit 2\n").unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     let repo = Repo::open(&work).unwrap();
     (dir, work, repo)

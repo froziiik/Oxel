@@ -1,9 +1,9 @@
 //! Clones that hold a part, settings of one clone, and what goes to the Trash. On repositories made for each test.
-#![cfg(unix)]
 
 use git::{CloneOptions, HookState, Ignore, IgnoreFor, OnlyHere, PullWay, Repo};
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -65,7 +65,8 @@ impl World {
 
     fn clone(&self, name: &str, options: CloneOptions) -> Repo {
         // git leaves nothing out when it copies from a plain path.
-        let url = format!("file://{}", self.root.join("server.git").display());
+        let path = self.root.join("server.git").display().to_string().replace('\\', "/");
+        let url = format!("file:///{}", path.trim_start_matches('/'));
         Repo::clone_with(&url, self.root.join(name), &options, &mut |_| {}).unwrap()
     }
 
@@ -212,9 +213,11 @@ fn hooks_of_several_repositories_are_only_shown() {
     assert!(repo.hooks().unwrap().shared);
     assert!(repo.switch_hook_on("pre-push", b"#!/bin/sh\n").is_err());
     assert!(repo.new_hook("pre-commit").is_err());
+    #[cfg(unix)]
     assert_eq!(fs::metadata(shared.join("pre-push")).unwrap().permissions().mode() & 0o111, 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_linked_hook_is_left_alone() {
     let (w, repo) = world_repo();
@@ -229,11 +232,13 @@ fn a_linked_hook_is_left_alone() {
 #[test]
 fn ignoring_a_file_an_ending_and_a_folder() {
     let (_w, repo) = world_repo();
+    // Windows has no such last two.
     let odd = ["build/a [1].log", "notes/#draft!.txt", "end ", "star*.md"];
+    let odd = if cfg!(windows) { &odd[..2] } else { &odd[..] };
     let plain = ["starfish.md", "deep/x.log", "deep/keep.txt"];
     odd.iter().chain(&plain).for_each(|file| write(repo.path(), file, "x"));
     let left = || repo.untracked().unwrap().into_iter().map(|f| f.path).collect::<Vec<_>>();
-    for file in odd {
+    for &file in odd {
         repo.ignore(&Ignore::File(file.into()), IgnoreFor::Me).unwrap();
         assert!(!left().contains(&file.to_string()), "{file}");
     }
