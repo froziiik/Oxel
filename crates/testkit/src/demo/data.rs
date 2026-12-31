@@ -171,6 +171,7 @@ pub fn build_state() -> DemoState {
     let sub_issues = HashMap::from([(("acme/rocket".into(), 38), vec![3900])]);
 
     DemoState {
+        update: std::env::var("OXEL_DEMO_UPDATE").ok(),
         queue: vec![],
         pending: HashMap::new(),
         new_repos: super::repos::DemoRepos::default(),
