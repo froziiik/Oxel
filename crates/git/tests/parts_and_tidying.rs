@@ -204,6 +204,19 @@ fn a_hook_runs_only_after_it_was_switched_on() {
     assert!(repo.new_hook("../../evil").is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_clone_behind_a_link_gets_its_first_hook() {
+    let w = world();
+    fs::remove_dir_all(w.work().join(".git/hooks")).unwrap();
+    let link = w.root.join("link");
+    std::os::unix::fs::symlink(w.work(), &link).unwrap();
+    git(&link, &["config", "core.hooksPath", link.join(".git/hooks").to_str().unwrap()]);
+    let repo = w.repo();
+    assert!(!repo.hooks().unwrap().shared);
+    repo.new_hook("pre-commit").unwrap();
+}
+
 #[test]
 fn hooks_of_several_repositories_are_only_shown() {
     let (w, repo) = world_repo();
@@ -342,7 +355,9 @@ fn a_folder_becomes_a_repository() {
     assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "mine\n");
     let here = repo.only_here().unwrap();
     assert_eq!((here.files, here.branches), (vec!["a.txt".into()], vec![]));
-    for taken in [folder, w.work().join("docs"), PathBuf::from("/")] {
+    // The disk that the home folder is on. Windows may run this on another one.
+    let disk = std::env::home_dir().unwrap().ancestors().last().unwrap().to_path_buf();
+    for taken in [folder, w.work().join("docs"), disk] {
         assert!(Repo::init_on(&taken, "main").is_err(), "{}", taken.display());
     }
     assert!(!w.work().join("docs/.git").exists());
