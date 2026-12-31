@@ -2441,8 +2441,17 @@ mod tests {
         let window = cx.add_window(|window, cx| {
             CodePage::new(1, "acme/rocket".into(), String::new(), String::new(), None, window, cx)
         });
-        testing::until(cx, "readme and latest release loaded", |cx| {
-            window.read_with(cx, |p, _| !p.readme_blocks.is_empty() && p.latest_release.is_some()).unwrap_or(false)
+        testing::until(cx, "readme, files, latest commit, and latest release loaded", |cx| {
+            window
+                .read_with(cx, |p, _| {
+                    p.files_settled
+                        && !p.entries.is_empty()
+                        && p.latest_commit.is_some()
+                        && !p.readme_blocks.is_empty()
+                        && p.latest_release.is_some()
+                        && p.list.item_count() > 4
+                })
+                .unwrap_or(false)
         });
         let reqs = github.requests();
         assert!(

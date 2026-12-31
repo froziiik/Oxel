@@ -1396,6 +1396,7 @@ mod saved_checks {
                 })
                 .collect();
             page.many.update(cx, |many, _| many.set_rows(rows));
+            page.keys.clear();
             page.list.reset(page.items.len());
         });
         for _ in 0..3 {

@@ -77,6 +77,9 @@ fn what_has_changed_since_sends_nothing(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let github = testing::demo(dir.path(), cx);
     let window = open(38, None, "close", cx);
+    testing::until(cx, "Close issue offer", |cx| {
+        window.update(cx, |page, _, cx| page.offers(cx).iter().any(|o| o.id == "close" && o.name == "Close issue"))
+    });
     let action = listed(&window, "close", cx);
     assert_eq!(action.name, "Close issue");
     let run = |cx: &mut TestAppContext| {
