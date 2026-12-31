@@ -223,7 +223,7 @@ impl CodeSearchPage {
                     .rounded(px(6.))
                     .border_1()
                     .border_color(color(p.border_default))
-                    .child(side("search-mac", "This Mac", true))
+                    .child(side("search-mac", ui::mac!("This Mac"), true))
                     .child(side("search-github", "GitHub", false)),
             )
         });

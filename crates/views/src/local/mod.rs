@@ -109,7 +109,7 @@ pub(crate) fn fixed_keys() -> Vec<crate::keys::Key> {
         key("2", Tab2, nav, "History tab", s),
         key("3", Tab3, nav, "Branches tab", s),
         key("4", Tab4, nav, "Stashes tab", s),
-        key("5", Tab5, nav, "This Mac tab", s),
+        key("5", Tab5, nav, ui::mac!("This Mac tab"), s),
         key("j", MoveNext, nav, "Next", s),
         key("down", MoveNext, nav, "Next", s),
         key("k", MovePrev, nav, "Previous", s),
@@ -1506,7 +1506,7 @@ impl LocalPage {
             .child(tab_btn("local-tab-history", LocalTab::History, Octicon::GitCommit, "History", None))
             .child(tab_btn("local-tab-branches", LocalTab::Branches, Octicon::GitBranch, "Branches", None))
             .child(tab_btn("local-tab-stashes", LocalTab::Stashes, Octicon::Archive, "Stashes", Some(stashes_count)))
-            .child(tab_btn("local-tab-here", LocalTab::Here, Octicon::DeviceDesktop, "This Mac", None))
+            .child(tab_btn("local-tab-here", LocalTab::Here, Octicon::DeviceDesktop, ui::mac!("This Mac"), None))
     }
 }
 

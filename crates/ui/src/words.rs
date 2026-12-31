@@ -23,6 +23,7 @@ fn elsewhere(text: &str, windows: bool) -> String {
     // Longer ones first, because some have others in them.
     let words = [
         ("this Mac", "this computer"),
+        ("This Mac", "This computer"),
         ("your Mac", "your computer"),
         ("a Mac", "macOS"),
         ("the Finder", files),
@@ -57,6 +58,7 @@ mod tests {
         assert_eq!(elsewhere("Show in Finder", true), "Show in File Explorer");
         assert_eq!(elsewhere("Move 3 files to the Trash", false), "Move 3 files to the trash");
         assert_eq!(elsewhere("Clone to this Mac…", false), "Clone to this computer…");
+        assert_eq!(elsewhere("Set it up under This Mac first", true), "Set it up under This computer first");
         assert_eq!(elsewhere("Match macOS or pick light or dark.", true), "Match Windows or pick light or dark.");
         assert_eq!(elsewhere("Show macOS notifications.", false), "Show notifications.");
         // Nothing is changed twice.
