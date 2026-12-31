@@ -1,5 +1,4 @@
 //! Adding staged changes to an earlier commit, and finding which one.
-#![cfg(unix)]
 
 use git::{GitError, Operation, Repo};
 use std::fs;
@@ -209,6 +208,7 @@ fn what_it_refuses() {
     assert_eq!(git(dir, &["status", "--porcelain"]), "M  b.txt");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_hook_that_says_no_changes_nothing() {
     use std::os::unix::fs::PermissionsExt;

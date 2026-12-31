@@ -319,6 +319,7 @@ fn nothing_outside_the_clone_or_in_git() {
     assert!(!folder.path().join("out.txt").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn no_hook_and_no_filter_runs_because_of_it() {
     let (folder, repo, _) = world();
@@ -384,6 +385,7 @@ fn before_the_first_commit() {
     assert!(refused(repo.apply_as_changes(&patch(&repo, &series))).contains("doesn't fit"));
 }
 
+#[cfg(unix)]
 #[test]
 fn settling_a_conflict_runs_no_hook_of_the_patch() {
     let (folder, repo, _) = world();

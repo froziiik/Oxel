@@ -228,6 +228,7 @@ fn fetching_quietly_moves_only_branches_of_remotes() {
     assert_eq!((feature.ahead, feature.behind), (0, 1), "a branch that isn't checked out says so too");
 }
 
+#[cfg(unix)]
 #[test]
 fn fetching_quietly_never_asks() {
     let world = world();
@@ -266,7 +267,8 @@ fn fetching_quietly_never_asks() {
 fn worktrees_from_branches() {
     let world = world();
     let repo = &world.repo;
-    let (one, two) = (world.root.join("one\nline"), world.root.join("two"));
+    let first_name = if cfg!(unix) { "one\nline" } else { "one space" };
+    let (one, two) = (world.root.join(first_name), world.root.join("two"));
     repo.add_worktree(&one, &WorktreeFrom::Branch("feature".into())).unwrap();
     let start = Some("origin/main".into());
     repo.add_worktree(&two, &WorktreeFrom::NewBranch { name: "idea".into(), start }).unwrap();

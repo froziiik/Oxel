@@ -1,5 +1,4 @@
 //! Making, starting and deleting codespaces against the demo GitHub. Nothing that costs money may go out twice.
-#![cfg(unix)]
 
 use std::{
     sync::Arc,
@@ -18,7 +17,6 @@ use store::Store;
 use sync::{
     Config, Engine, Priority,
     automation::Hidden,
-    codespace_ports::Audience,
     codespace_secrets::{self, UserSecret},
     codespace_work::{Making, NewCodespace, Outcome, Work, asked},
     codespaces,
@@ -201,8 +199,10 @@ fn a_secret_leaves_sealed_and_keeps_its_repositories() {
     until("it to be gone", || saved().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn ports_come_from_gh() {
+    use sync::codespace_ports::Audience;
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../gh/tests/fake_gh.sh");

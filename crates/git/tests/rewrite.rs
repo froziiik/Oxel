@@ -1,8 +1,8 @@
 //! Rewriting earlier commits: messages, authors, squashing, dropping, splitting, and moving files.
-#![cfg(unix)]
 
 use git::{Change, GitError, Operation, RebaseAction, Repo, Rewriting, valid_date};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -84,6 +84,7 @@ fn tree(dir: &Path, rev: &str) -> String {
     git(dir, &["rev-parse", &format!("{rev}^{{tree}}")])
 }
 
+#[cfg(unix)]
 fn write_hook(dir: &Path, name: &str, body: &str) {
     let hook = dir.join(".git/hooks").join(name);
     fs::create_dir_all(hook.parent().expect("hooks dir")).expect("mkdir");
@@ -539,7 +540,7 @@ fn what_it_refuses() {
     git(dir, &["switch", "-q", "main"]);
 
     let shallow_dir = TempDir::new().expect("shallow folder");
-    let url = format!("file://{}", dir.display());
+    let url = format!("file:///{}", dir.to_string_lossy().trim_start_matches('/').replace('\\', "/"));
     git(shallow_dir.path(), &["clone", "-q", "--depth", "2", &url, "clone"]);
     let clone_path = shallow_dir.path().join("clone");
     let shallow_repo = Repo::open(&clone_path).expect("open shallow");
@@ -552,6 +553,7 @@ fn what_it_refuses() {
     assert!(refused(repo.look_at_rewriting(&[before_merge])).contains("merge"));
 }
 
+#[cfg(unix)]
 #[test]
 fn hooks_commit_msg_and_pre_commit() {
     let (_folder, repo) = world();
