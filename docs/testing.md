@@ -83,6 +83,7 @@ The engine is the first field, so that it's dropped before the server it still a
 | `fail_next(method, path, status, headers, json)` | Refuses one request |
 | `refuse_next_change(message)` | Refuses the next GraphQL mutation |
 | `set_offline(true)`, `hold()` | No connection, or no answer until the guard is dropped |
+| `testkit::quiet_port()`, `start_configured(port, …)` | A port without a server for now, and the server that comes later. Never free a port of the system for this: another test gets it |
 | `hold_answer(method, path)` | The next answer to this is made at once but sent when the guard is dropped, as if something changed while it was on its way |
 | `requests()` | What was asked so far |
 

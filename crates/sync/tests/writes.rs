@@ -262,10 +262,7 @@ fn sending_entry_after_crash_becomes_failed_unsure_without_sending() {
 
 #[test]
 fn offline_comment_waits_and_sends_once_when_github_comes_back() {
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = testkit::quiet_port();
     let dir = tempfile::tempdir().unwrap();
     let vault = Arc::new(MemoryVault::default());
     vault.save(1, &tokens("offline-token")).unwrap();
@@ -516,7 +513,7 @@ fn read_only_mode_sends_none_of_these_edits() {
 
 #[test]
 fn a_comment_written_offline_waits_for_the_user_and_can_change_first() {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = testkit::quiet_port();
     let dir = tempfile::tempdir().unwrap();
     let vault = Arc::new(MemoryVault::default());
     vault.save(1, &tokens("held-token")).unwrap();
