@@ -182,6 +182,7 @@ debug build can pass its unit tests but fail to open the first window. Native Wi
 Each builder runs `python3 tools/smoke-package.py PATH_TO_EXECUTABLE` with a release build of
 `testkit` and port 4810 free. It starts the local demo, uses a disposable profile and waits up to 60 seconds
 for an inbox frame with a thread. It then kills the process and repeats with the same cache to check recovery.
+On Windows, `--installer PATH` then installs again as an update does, and waits for the installer to open Oxel.
 The test uses the mounted DMG, installed Windows and Debian programs, and the runtime-extracted AppImage.
 On Apple silicon with Rosetta, CI repeats both mounted launches with `--arch x86_64` to test the Intel slice.
 If Rosetta is unavailable, check the DMG on an Intel Mac before publishing.

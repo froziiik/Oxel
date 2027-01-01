@@ -50,8 +50,10 @@ const SMALL: usize = 64 << 10;
 const TELL: Duration = Duration::from_millis(150);
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// `/RELAUNCH=1` is our own, see `tools/installer.iss`. Inno's `/RESTARTAPPLICATIONS` only brings back programs that
+/// registered with Windows and that the installer closed itself, but Oxel quits on its own.
 const WINDOWS_SILENT_ARGS: &[&str] =
-    &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"];
+    &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -923,6 +925,16 @@ mod tests {
         // Wrong binary name is not detected.
         let other = default_dir.join("other.exe");
         assert_eq!(windows_install_of(&other, Some(&local)), None);
+    }
+
+    #[test]
+    fn the_windows_installer_opens_oxel_again_after_an_update() {
+        let script = include_str!("../../../tools/installer.iss");
+        assert!(WINDOWS_SILENT_ARGS.contains(&"/RELAUNCH=1"));
+        assert!(script.contains("ExpandConstant('{param:RELAUNCH|0}') = '1'"));
+        let run = script.lines().find(|line| line.ends_with("Check: Relaunch")).unwrap();
+        assert!(run.starts_with(r#"Filename: "{app}\oxel.exe""#));
+        assert!(!run.contains("skipifsilent") && !run.contains("postinstall"), "{run}");
     }
 
     #[test]

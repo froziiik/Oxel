@@ -15,7 +15,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 CloseApplicationsFilter=oxel.exe
-RestartApplications=yes
+RestartApplications=no
 
 [Files]
 Source: "..\target\release\oxel.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -33,3 +33,11 @@ Root: HKCU; Subkey: "Software\Classes\oxel\shell\open\command"; ValueType: strin
 [Run]
 ; Not in a silent installation, as in CI.
 Filename: "{app}\oxel.exe"; Description: "{cm:LaunchProgram,Oxel}"; Flags: nowait postinstall skipifsilent
+; After an update, which is silent too. crates/sync/src/self_update.rs passes /RELAUNCH=1.
+Filename: "{app}\oxel.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
