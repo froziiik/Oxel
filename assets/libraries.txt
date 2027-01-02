@@ -480,7 +480,6 @@ miniz_oxide	0.8.9	MIT OR Zlib OR Apache-2.0	https://github.com/Frommi/miniz_oxid
 miniz_oxide	0.9.1	MIT OR Zlib OR Apache-2.0	https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 mio	1.2.6	MIT	https://github.com/tokio-rs/mio
 moxcms	0.8.2	BSD-3-Clause OR Apache-2.0	https://github.com/awxkee/moxcms.git
-mp4	0.14.0	MIT	https://github.com/alfg/mp4-rust
 multiversion	0.8.1	MIT OR Apache-2.0	https://github.com/calebzulawski/multiversion
 multiversion-macros	0.8.1	MIT OR Apache-2.0	https://github.com/calebzulawski/multiversion
 multiversion_no_op	1.0.0	Apache-2.0 OR MIT	https://github.com/hsivonen/multiversion_no_op

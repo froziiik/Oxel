@@ -241,8 +241,12 @@ Cmd-K. Try the same word on the issue list. Cached matches appear under **On thi
 a network connection. Try clearing that category in Settings on a disposable demo account. Search again
 and check that another account's results and any drafts are still there.
 
-The portable decoder tests build damaged MP4 and PDF samples in memory. Windows and Linux also run the player
-without a sound device, exercise a failing decoder, and wait for the download file to disappear when the player closes.
+The PDF tests build damaged samples in memory. `crates/media` plays short clips from `crates/media/tests/data`, also damaged ones,
+without a sound device. Its tests run on all three systems. To see how fast a video of your own is decoded:
+
+```bash
+OXEL_VIDEO=clip.mp4 cargo test -p media --release -- --ignored --nocapture speed
+```
 
 The Git LFS integration test pushes to a disposable local bare repository and clones with smudging disabled.
 Run `tools/careful.sh cargo test -p git --test lfs -- --nocapture` to see a local skip if Git LFS is absent.

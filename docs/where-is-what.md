@@ -318,7 +318,7 @@ Folders with a page or more: `actions`, `agents`, `code`, `discussions`, `explor
 | `invitations.rs` | Invitations to repositories and organizations. Answers don't go through the outbox: `invitation:<account>:<which>` in the settings table says what was sent |
 | `notices.rs` | Finding what a notification is about by its title |
 | `places.rs` | The Downloads folder of each system |
-| `images.rs`, `video.rs`, `drawings.rs` | Pictures, first frames of videos (AVFoundation on the Mac, `openh264` elsewhere), formulas and diagrams |
+| `images.rs`, `video.rs`, `drawings.rs` | Pictures, first frames of videos (AVFoundation on the Mac, `media` elsewhere), formulas and diagrams |
 | `transfers.rs` | Files of releases and artifacts, up and down |
 | `self_update.rs` | Loads a newer Oxel, checks its signature and puts it in place on a restart: the app on the Mac, the installer on Windows, the AppImage on Linux. A Debian package is left alone |
 | `attachments.rs` | Pictures and videos in what the user writes |
@@ -418,6 +418,18 @@ lines around), `compare.rs` (two versions of a document or table), `paths.rs` (C
 | `rich_text.rs`, `keep_selection.rs` | Text that can be selected, also across a list that scrolls |
 | `chart.rs`, `highlight.rs`, `symbols.rs`, `time.rs`, `video.rs`, `images.rs`, `completions.rs` | Charts, syntax colors, symbols of a file, dates, videos, the picture cache, completion menus |
 | `words.rs`, `trash.rs` | `mac!("Show in Finder")` says what the system calls it, and the Trash of each system |
+
+### `media`
+
+Only Windows and Linux use it, but its tests run on the Mac too. The dialog around it is in `crates/views/src/embed.rs`.
+
+| File | What |
+|---|---|
+| `player.rs` | The thread that plays, its clock, and what the dialog shows |
+| `track.rs` | Where the samples of a video are in an MP4 or MOV file |
+| `picture.rs` | Decodes them, turns upright videos, seeks, and makes the first picture for previews |
+| `sound.rs` | Sound of any file, also of a video, from a given time on |
+| `source.rs` | Loads an address into a temporary file |
 
 ### `settings`
 

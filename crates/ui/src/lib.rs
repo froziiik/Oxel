@@ -15,6 +15,7 @@ mod symbols;
 pub mod theme;
 pub mod time;
 pub mod trash;
+#[cfg(target_os = "macos")]
 pub mod video;
 pub mod words;
 

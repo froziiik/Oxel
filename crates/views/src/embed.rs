@@ -118,7 +118,7 @@ impl Render for Movie {
 /// Plays a video or audio file over the page using the built-in cross-platform player.
 #[cfg(not(target_os = "macos"))]
 pub fn open_video(url: String, shape: (f32, f32), window: &mut Window, cx: &mut App) {
-    let Some((player, wake_rx)) = ui::video::MediaPlayer::open(&url) else {
+    let Some((player, wake_rx)) = media::MediaPlayer::open(&url) else {
         return crate::leave(&url, crate::Gap::FileType, cx);
     };
     let shape = if shape.0 > 0. && shape.1 > 0. { shape } else { (640., 360.) };
@@ -135,7 +135,7 @@ pub fn open_video(url: String, shape: (f32, f32), window: &mut Window, cx: &mut 
 
 #[cfg(not(target_os = "macos"))]
 struct PlayerView {
-    player: ui::video::MediaPlayer,
+    player: media::MediaPlayer,
     url: String,
     size: (f32, f32),
     frame: Option<std::sync::Arc<RenderImage>>,
@@ -147,8 +147,8 @@ struct PlayerView {
 #[cfg(not(target_os = "macos"))]
 impl PlayerView {
     fn new(
-        player: ui::video::MediaPlayer,
-        wake_rx: ui::video::WakeReceiver,
+        player: media::MediaPlayer,
+        wake_rx: media::WakeReceiver,
         url: String,
         size: (f32, f32),
         cx: &mut Context<Self>,
@@ -181,10 +181,10 @@ impl PlayerView {
 #[cfg(not(target_os = "macos"))]
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use ui::video::{PlayerState, format_time, seek_fraction_to_duration};
+        use media::{PlayerState, format_time, seek_fraction_to_duration};
 
         if let Some(next) = self.player.take_frame()
-            && let Some(old) = self.frame.replace(next)
+            && let Some(old) = self.frame.replace(std::sync::Arc::new(RenderImage::new(vec![next])))
         {
             cx.drop_image(old, Some(window));
         }

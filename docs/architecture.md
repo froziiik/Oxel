@@ -27,7 +27,7 @@ that is in `crates/views/src/local/`. It's git's work, not GitHub's API.
 
 ## Crates
 
-Eleven crates in `crates/`. An arrow means "depends on".
+Crates in `crates/`. An arrow means "depends on".
 
 | Crate | What it is | Depends on |
 |---|---|---|
@@ -37,9 +37,11 @@ Eleven crates in `crates/`. An arrow means "depends on".
 | `render` | Pure functions: GitHub's HTML, diffs and files to plain data | nothing here |
 | `settings` | `settings.toml`: parsed, checked, watched, edited | nothing here |
 | `ui` | Theme, icons, components. The only crate that uses gpui-kit's components | nothing here |
+| `report` | The log and crash reports, for every other crate | nothing here |
+| `media` | Plays sound and H.264 video on Windows and Linux | `report` |
 | `store` | SQLite cache with change notices | `github` |
-| `sync` | The engine: fetching, polling, the outbox, uploads and downloads | `store`, `github`, `gh`, `git`, `render` |
-| `views` | One module per page | `sync`, `store`, `github`, `git`, `render`, `settings`, `ui` |
+| `sync` | The engine: fetching, polling, the outbox, uploads and downloads | `store`, `github`, `gh`, `git`, `render`, and `media` except on the Mac |
+| `views` | One module per page | `sync`, `store`, `github`, `git`, `render`, `settings`, `ui`, and `media` except on the Mac |
 | `app` | The program `oxel`: window, tabs, menus, shortcuts, alerts | `views`, `ui`, `sync`, `store`, `settings`, `github` |
 | `testkit` | A fake GitHub for tests, and the demo | nothing here |
 

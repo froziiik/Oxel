@@ -26,6 +26,10 @@ ui = { path = "../ui" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 tempfile = "3"
 
+# Plays video and sound where the system has no player.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+media = { path = "../media" }
+
 [dev-dependencies]
 testkit = { path = "../testkit" }
 gpui-kit = { workspace = true, features = ["test-support"] }

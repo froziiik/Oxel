@@ -31,20 +31,6 @@ profiler = ["gpui-kit/profiler"]
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 
-# Plays videos and audio on Windows and Linux.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-report = { path = "../report" }
-async-channel.workspace = true
-mp4 = "0.14"
-openh264 = { version = "0.9", default-features = false, features = ["source"] }
-rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
-tempfile = "3"
-ureq = "3"
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-mp4 = "0.14"
-openh264 = { version = "0.9", default-features = false, features = ["source"] }
-
 # Plays videos.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
