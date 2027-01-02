@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::{Created, Want, editing, patch::Pages, wants::encode};
+use crate::{Created, Want, editing, patch::Pages, wants::encode_name};
 
 const LABELS: &str = include_str!("labels.graphql");
 
@@ -82,7 +82,7 @@ fn show(label: &mut Value, name: &str, color: &str, description: &str) {
 
 impl LabelChange {
     fn at(repo: &str, name: &str) -> String {
-        format!("/repos/{repo}/labels/{}", encode(name).replace('+', "%20"))
+        format!("/repos/{repo}/labels/{}", encode_name(name))
     }
 
     /// Only in the lists of labels. The issues that have it follow in [`Self::landed`], because a refused

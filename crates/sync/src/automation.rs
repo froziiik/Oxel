@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use store::Store;
 use zeroize::Zeroizing;
 
-use crate::{Engine, Want, hooks::HookChange, wants::encode};
+use crate::{Engine, Want, hooks::HookChange, wants::encode_name};
 
 /// A value that mustn't be seen: it is wiped from memory afterwards, and never printed.
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -113,7 +113,7 @@ impl Place {
 
 fn environment_path(repo: &str, name: &str) -> String {
     // Here a space is `%20`. A real plus is `%2B` already.
-    format!("/repos/{repo}/environments/{}", encode(name).replace('+', "%20"))
+    format!("/repos/{repo}/environments/{}", encode_name(name))
 }
 
 pub fn environments(repo: &str) -> Want {

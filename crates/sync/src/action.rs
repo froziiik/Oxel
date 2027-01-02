@@ -974,7 +974,7 @@ impl Edit {
                     rest(Method::POST, &format!("{issue}/labels"), json!({ "labels": add }))?;
                 }
                 for name in remove {
-                    match client.write(Method::DELETE, &format!("{issue}/labels/{}", wants::encode(name)), None) {
+                    match client.write(Method::DELETE, &format!("{issue}/labels/{}", wants::encode_name(name)), None) {
                         // It doesn't have the label any more.
                         Ok(_) | Err(ApiError::NotFound) => {}
                         Err(e) => return Err(e),

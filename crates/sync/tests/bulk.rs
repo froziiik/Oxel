@@ -203,7 +203,7 @@ fn what_nobody_stopped_goes_on_after_a_restart() {
 fn other_changes_need_not_wait_for_all_of_them() {
     let (github, dir) = (github(None), tempfile::tempdir().unwrap());
     let (engine, store) = start(&github, dir.path(), 60);
-    let label = Edit::Relabel { add: vec!["bug".into()], remove: vec!["needs/review".into()] };
+    let label = Edit::Relabel { add: vec!["bug".into()], remove: vec!["needs a/review".into()] };
     engine.bulk(1, "Label", each((0..8).map(|i| FIRST - i * 2), &label)).unwrap();
     engine.act(1, Action::edit(REPO, 38, Edit::Title { title: "Mine".into() })).unwrap();
     // This one is about an issue of the many, so it keeps its place.
@@ -215,7 +215,7 @@ fn other_changes_need_not_wait_for_all_of_them() {
     let requests = github.requests();
     let about = |method: &str| requests.iter().find(|r| r.method == method && r.path.contains("/issues/400/")).unwrap();
     assert_eq!(about("POST").body, r#"{"labels":["bug"]}"#);
-    assert!(about("DELETE").path.ends_with("/labels/needs%2Freview"), "{}", about("DELETE").path);
+    assert!(about("DELETE").path.ends_with("/labels/needs%20a%2Freview"), "{}", about("DELETE").path);
 }
 
 #[test]

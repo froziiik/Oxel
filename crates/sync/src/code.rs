@@ -2,7 +2,10 @@
 
 use github::http::{HTML, RAW, TEXT_MATCH};
 
-use crate::{Want, wants::encode};
+use crate::{
+    Want,
+    wants::{encode, encode_name},
+};
 
 /// Maximum raw blob size fetched and stored (1 MB).
 pub const MAX_BLOB_BYTES: usize = 1_048_576;
@@ -23,7 +26,7 @@ pub fn is_full_sha(rev: &str) -> bool {
 
 /// Names as they go into an address, keeping the `/` between them. A `+` means a space only after the `?`.
 pub fn encode_path(path: &str) -> String {
-    let encoded = path.split('/').filter(|s| !s.is_empty()).map(|s| encode(s).replace('+', "%20"));
+    let encoded = path.split('/').filter(|s| !s.is_empty()).map(encode_name);
     encoded.collect::<Vec<_>>().join("/")
 }
 

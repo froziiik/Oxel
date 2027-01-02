@@ -6,7 +6,12 @@ use github::{ApiError, Client, Method, actions::InputValues};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Engine, Want, code::encode_path, patch::Pages, wants::encode};
+use crate::{
+    Engine, Want,
+    code::encode_path,
+    patch::Pages,
+    wants::{encode, encode_name},
+};
 
 /// How much of a log is kept: its end, where the errors are.
 const LOG_BYTES: usize = 8 << 20;
@@ -103,7 +108,7 @@ pub fn concurrency_groups(repo: &str, run: u64) -> Want {
 }
 
 pub fn concurrency_group(repo: &str, group: &str, ahead_of_run: u64) -> Want {
-    let name = encode(group).replace('+', "%20");
+    let name = encode_name(group);
     Want::One(format!("/repos/{repo}/actions/concurrency_groups/{name}?ahead_of_run={ahead_of_run}"))
 }
 

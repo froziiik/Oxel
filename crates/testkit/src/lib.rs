@@ -509,7 +509,12 @@ fn answer(request: Request, state: &Mutex<State>) -> Reply {
             auth.as_deref().and_then(|v| v.strip_prefix("Bearer ")).is_some_and(|t| st.access_tokens.contains_key(t));
         if !has_fail && !base.starts_with("/login/") && authed { st.on_any.clone() } else { None }
     };
+    // GitHub takes a `+` for a space only after the `?`, and finds no name with one.
+    let plus = path.split('?').next().is_some_and(|base| base.contains('+'));
     let hook_reply = hook.and_then(|h| {
+        if plus {
+            return Some((404, vec![], json!({"message": "Not Found"})));
+        }
         let rec = Recorded {
             method: method.clone(),
             path: path.clone(),

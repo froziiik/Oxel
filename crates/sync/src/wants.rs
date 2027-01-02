@@ -135,6 +135,11 @@ pub fn encode(text: &str) -> String {
     out
 }
 
+/// A name as one part of an address, before the `?`. A `+` would stay a plus there, and GitHub wouldn't find the name.
+pub fn encode_name(name: &str) -> String {
+    encode(name).replace('+', "%20")
+}
+
 pub fn repository(repo: &str) -> Want {
     Want::rest(format!("/repos/{repo}"))
 }
