@@ -155,7 +155,11 @@ pub fn button(id: &'static str, cx: &App) -> Option<Button> {
             Button::new(id).small().icon(Octicon::Sync).label(label).on_click(|_, window, cx| restart(window, cx)),
         );
     }
-    let (account, release, version) = shared.newer_release()?;
+    // What the user started shows its progress, also if Oxel doesn't look for updates by itself.
+    let (account, release, version) = match update {
+        Update::Loading(_) | Update::Failed(_) => shared.latest_newer_release(),
+        _ => shared.newer_release(),
+    }?;
     let button = Button::new(id).small().icon(Octicon::Download);
     let open = {
         let tag = release.tag_name.clone();
@@ -265,7 +269,7 @@ pub fn check_now(window: &mut Window, cx: &mut App) {
 
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
-        for _ in 0..30 {
+        for _ in 0..120 {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let (updated, loading, newer, error) = cx.update(|cx| {
                 let shared = hub(cx).read(cx);
@@ -302,12 +306,12 @@ pub fn check_now(window: &mut Window, cx: &mut App) {
                 return;
             }
         }
-        let _ = handle.update(cx, |_, window, cx| {
-            let shared = hub(cx).read(cx);
-            if let Some((acc, release, version)) = shared.latest_newer_release() {
-                show_update_dialog(acc, release, version, window, cx);
-            } else {
-                window.push_notification(Notification::info(format!("Oxel {VERSION} is up to date.")), cx);
+        // What was known before may be old, so this doesn't say that Oxel is up to date.
+        let _ = handle.update(cx, |_, window, cx| match hub(cx).read(cx).latest_newer_release() {
+            Some((acc, release, version)) => show_update_dialog(acc, release, version, window, cx),
+            None => {
+                let why = "Couldn't check for updates: GitHub hasn't answered yet";
+                window.push_notification(Notification::warning(why), cx);
             }
         });
     })

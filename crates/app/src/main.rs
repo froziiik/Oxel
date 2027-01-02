@@ -362,6 +362,7 @@ fn main() {
                 let engine = cx.update(|cx| hub(cx).read(cx).engine.clone());
                 cx.background_spawn(async move {
                     sync::self_update::say_started(engine.home());
+                    sync::self_update::tidy(engine.home());
                     engine.finish_migration();
                 })
                 .await;

@@ -548,6 +548,41 @@ fn started(home: &Path) -> PathBuf {
     home.join("update/started")
 }
 
+/// Folders that an update is loaded into. They stay if Oxel ends meanwhile.
+const WORKING: &str = ".oxel-update-";
+const INSTALLER: &str = "Oxel-update.exe";
+/// A second copy of Oxel may still be loading into a younger one.
+const LEFT_BEHIND: Duration = Duration::from_secs(24 * 3600);
+
+fn working_folder(inside: &Path) -> Result<tempfile::TempDir, String> {
+    tempfile::Builder::new().prefix(WORKING).tempdir_in(inside).map_err(|e| e.to_string())
+}
+
+/// Deletes what earlier updates left behind in `home` and beside the AppImage.
+pub fn tidy(home: &Path) {
+    let updates = home.join("update");
+    tidy_folder(&updates, &[WORKING, ".tmp", INSTALLER], LEFT_BEHIND);
+    if current_target() == Some(Target::LinuxX64AppImage)
+        && let Some(beside) = detect_place().as_deref().and_then(Path::parent)
+    {
+        tidy_folder(beside, &[WORKING], LEFT_BEHIND);
+    }
+}
+
+fn tidy_folder(folder: &Path, starts: &[&str], older: Duration) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let ours = starts.iter().any(|start| name.to_string_lossy().starts_with(start));
+        // Of the entry itself, not of what a link leads to.
+        let Ok(about) = entry.metadata() else { continue };
+        let old = about.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= older));
+        if ours && old {
+            let path = entry.path();
+            let _ = if about.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        }
+    }
+}
+
 /// Says to the script that this version works. Does nothing if Oxel wasn't just replaced.
 pub fn say_started(home: &Path) {
     let mark = started(home);
@@ -659,23 +694,23 @@ impl Inner {
 
         let kind = match target {
             Target::MacOs => {
-                let folder = tempfile::tempdir_in(&updates).map_err(|e| e.to_string())?;
+                let folder = working_folder(&updates)?;
                 let image = folder.path().join("Oxel.dmg");
                 load_for(&client, &pkg, public, &image, &progress)?;
                 let (new, cdhash) = unpack(&image, &app, folder.path())?;
                 PreparedKind::MacOs { app, new, cdhash }
             }
             Target::WindowsX64 => {
-                let folder = tempfile::tempdir_in(&updates).map_err(|e| e.to_string())?;
+                let folder = working_folder(&updates)?;
                 let download = folder.path().join("Oxel-installer.exe");
                 let sha256 = load_for(&client, &pkg, public, &download, &progress)?;
-                let installer = updates.join("Oxel-update.exe");
+                let installer = updates.join(INSTALLER);
                 replace_file(&download, &installer)?;
                 PreparedKind::Windows { installer, sha256 }
             }
             Target::LinuxX64AppImage => {
                 let parent = app.parent().ok_or("AppImage has no parent directory")?;
-                let folder = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+                let folder = working_folder(parent)?;
                 let download = folder.path().join("Oxel.AppImage");
                 let sha256 = load_for(&client, &pkg, public, &download, &progress)?;
                 set_executable(&download)?;
@@ -838,6 +873,27 @@ mod tests {
         let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
         let public = pair.public_key().as_ref().iter().map(|b| format!("{b:02x}")).collect();
         (public, pair.sign(sums.as_bytes()).as_ref().to_vec())
+    }
+
+    #[test]
+    fn only_old_leftovers_of_updates_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = working_folder(dir.path()).unwrap().keep();
+        std::fs::write(left.join("Oxel.dmg"), "half").unwrap();
+        for name in [INSTALLER, "started", "Notes.txt"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let names = || {
+            let found = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().into_string().unwrap());
+            let mut found: Vec<_> = found.collect();
+            found.sort();
+            found
+        };
+        tidy_folder(dir.path(), &[WORKING, INSTALLER], LEFT_BEHIND);
+        assert_eq!(names().len(), 4);
+        tidy_folder(dir.path(), &[WORKING, INSTALLER], Duration::ZERO);
+        assert_eq!(names(), ["Notes.txt", "started"]);
+        tidy_folder(&dir.path().join("none"), &[WORKING], Duration::ZERO);
     }
 
     #[test]
