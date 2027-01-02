@@ -182,6 +182,8 @@ impl From<&ApiError> for Health {
             ApiError::RateLimited { until } => Self::RateLimited { until: *until },
             ApiError::SignedOut => Self::SignedOut,
             ApiError::Session(github::session::SessionError::SignedOut) => Self::SignedOut,
+            // It waits like a lost connection, but only the user can end it.
+            ApiError::Session(e @ github::session::SessionError::Vault(_)) => Self::Trouble(e.to_string()),
             ApiError::Session(e) if e.is_temporary() => Self::Offline,
             e => Self::Trouble(e.to_string()),
         }

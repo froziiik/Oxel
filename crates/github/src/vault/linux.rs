@@ -3,7 +3,8 @@
 
 use std::{
     collections::HashMap,
-    sync::{LazyLock, OnceLock},
+    sync::{LazyLock, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use async_io::block_on;
@@ -21,6 +22,15 @@ enum Backend {
     System,
 }
 static BACKEND: OnceLock<Backend> = OnceLock::new();
+
+/// When the user last closed the window that unlocks the keyring. One at a time may ask.
+static DECLINED: Mutex<Option<Instant>> = Mutex::new(None);
+/// How long a closed window counts as a no, unless the user signs in or out.
+const QUIET: Duration = Duration::from_secs(30 * 60);
+
+fn may_ask(declined: Option<Instant>, urgent: bool) -> bool {
+    urgent || declined.is_none_or(|when| when.elapsed() >= QUIET)
+}
 
 fn about(service: &str, account: Option<u64>) -> HashMap<&'static str, String> {
     let mut about = HashMap::from([("service", service.to_string())]);
@@ -43,7 +53,7 @@ fn unavailable(error: &dbus::Error) -> bool {
 }
 
 /// `None` if nothing on this system keeps secrets. One that is there but stays locked is an error.
-async fn keyring() -> Result<Option<Keyring>, VaultError> {
+async fn keyring(declined: &mut Option<Instant>, urgent: bool) -> Result<Option<Keyring>, VaultError> {
     if BACKEND.get() == Some(&Backend::Session) {
         return Ok(None);
     }
@@ -59,7 +69,15 @@ async fn keyring() -> Result<Option<Keyring>, VaultError> {
     if *BACKEND.get_or_init(|| Backend::System) == Backend::Session {
         return Ok(None);
     }
-    keyring.unlock().await.map_err(refused)?;
+    // It may have been unlocked elsewhere since.
+    if keyring.is_locked().await.unwrap_or(true) {
+        if !may_ask(*declined, urgent) {
+            return Err(VaultError::Keychain("the keyring is locked".into()));
+        }
+        let unlocked = keyring.unlock().await;
+        *declined = unlocked.is_err().then(Instant::now);
+        unlocked.map_err(refused)?;
+    }
     Ok(Some(keyring))
 }
 
@@ -67,13 +85,15 @@ fn refused(error: oo7::Error) -> VaultError {
     VaultError::Keychain(error.to_string())
 }
 
-/// Asks the Secret Service, or the memory if there is none.
+/// Asks the Secret Service, or the memory if there is none. What is `urgent` may always open the window that unlocks it.
 fn with<T>(
+    urgent: bool,
     ask: impl AsyncFnOnce(Keyring) -> Result<T, oo7::Error>,
     without: impl FnOnce(&MemoryVault) -> Result<T, VaultError>,
 ) -> Result<T, VaultError> {
+    let mut declined = DECLINED.lock().unwrap_or_else(|e| e.into_inner());
     block_on(async {
-        let Some(keyring) = keyring().await? else {
+        let Some(keyring) = keyring(&mut declined, urgent).await? else {
             return without(&MEMORY);
         };
         ask(keyring).await.map_err(refused)
@@ -83,6 +103,7 @@ fn with<T>(
 impl Vault for SystemVault {
     fn load(&self, account: u64) -> Result<Option<Tokens>, VaultError> {
         let found = with(
+            false,
             async |keyring| {
                 if let Some(item) = keyring.search_items(&about(SERVICE, Some(account))).await?.first() {
                     return Ok(Some(item.secret().await?));
@@ -107,6 +128,7 @@ impl Vault for SystemVault {
     fn save(&self, account: u64, tokens: &Tokens) -> Result<(), VaultError> {
         let data = serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?;
         with(
+            true,
             async |keyring| {
                 keyring.create_item("Oxel sign-in", &about(SERVICE, Some(account)), data, true).await?;
                 let _ = keyring.delete(&about(LEGACY_SERVICE, Some(account))).await;
@@ -117,6 +139,7 @@ impl Vault for SystemVault {
     }
     fn delete(&self, account: u64) -> Result<(), VaultError> {
         with(
+            true,
             async |keyring| {
                 keyring.delete(&about(SERVICE, Some(account))).await?;
                 keyring.delete(&about(LEGACY_SERVICE, Some(account))).await
@@ -126,6 +149,7 @@ impl Vault for SystemVault {
     }
     fn accounts(&self) -> Result<Vec<u64>, VaultError> {
         with(
+            false,
             async |keyring| {
                 let mut found = vec![];
                 for service in [SERVICE, LEGACY_SERVICE] {
@@ -164,6 +188,14 @@ fn session_sign_ins_are_isolated_replaceable_and_removable() {
     assert_eq!(vault.accounts().unwrap(), [7]);
     vault.delete(7).unwrap();
     assert!(vault.accounts().unwrap().is_empty());
+}
+
+#[test]
+fn a_closed_window_counts_as_a_no_for_a_while() {
+    let now = Some(Instant::now());
+    assert!(may_ask(None, false) && may_ask(now, true));
+    assert!(!may_ask(now, false));
+    assert!(now.unwrap().checked_sub(QUIET).is_none_or(|before| may_ask(Some(before), false)));
 }
 
 #[test]

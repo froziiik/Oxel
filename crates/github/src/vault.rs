@@ -8,7 +8,7 @@ pub const SERVICE: &str = "Oxel";
 /// Previous service name used before 0.1.0-rc.6; migrated after the first window opens.
 pub const LEGACY_SERVICE: &str = "dev.oxel.Oxel";
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum VaultError {
     #[cfg_attr(target_os = "macos", error("the Keychain refused: {0}"))]
     #[cfg_attr(windows, error("Credential Manager refused: {0}"))]
