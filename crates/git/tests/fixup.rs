@@ -1,5 +1,4 @@
 //! Adding staged changes to an earlier commit, and finding which one.
-#![cfg(unix)]
 
 use git::{GitError, Operation, Repo};
 use std::fs;
@@ -31,7 +30,9 @@ fn world() -> (TempDir, Repo) {
     let folder = TempDir::new().expect("a folder");
     let dir = folder.path();
     git(dir, &["init", "-qb", "main"]);
-    for (key, value) in [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(dir, &["config", key, value]);
     }
     write(dir, "a.txt", "one\ntwo\nthree\nfour\nfive\n");
@@ -209,6 +210,7 @@ fn what_it_refuses() {
     assert_eq!(git(dir, &["status", "--porcelain"]), "M  b.txt");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_hook_that_says_no_changes_nothing() {
     use std::os::unix::fs::PermissionsExt;

@@ -177,7 +177,12 @@ impl Repo {
     pub fn hooks(&self) -> Result<Hooks> {
         let folder = self.git_path("hooks")?;
         let common = self.common_dir()?;
-        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        // A folder that isn't there yet has no real path, but the one it would be in has.
+        let real = |path: &Path| {
+            let found =
+                path.ancestors().find_map(|dir| Some(dir.canonicalize().ok()?.join(path.strip_prefix(dir).ok()?)));
+            found.unwrap_or_else(|| path.to_path_buf())
+        };
         let shared = !real(&folder).starts_with(real(&common)) && !real(&folder).starts_with(real(self.path()));
         let mut list = Vec::new();
         for name in HOOKS {

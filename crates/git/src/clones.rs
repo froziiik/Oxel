@@ -46,7 +46,7 @@ impl Repo {
         let (events, incoming) = mpsc::channel::<Option<Vec<PathBuf>>>();
         let sender = events.clone();
         // The system tells of files by their real names.
-        let own = [self.git_dir().to_owned(), fs::canonicalize(self.git_dir()).unwrap_or_default()];
+        let own = [self.git_dir().to_owned(), dunce::canonicalize(self.git_dir()).unwrap_or_default()];
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
             // Linux also tells of files being opened. Looking at the change would then count as
             // the next change, without end.

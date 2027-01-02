@@ -730,6 +730,16 @@ mod tests {
                 status_expires_at: None,
                 why: vec!["Member of Acme".into(), "Committed to this repository".into(), "Collaborator".into()],
             }),
+            Card::Person(PersonCard {
+                login: "acme".into(),
+                name: "Acme Propulsion".into(),
+                avatar_url: "https://example.invalid/acme.png".into(),
+                bio: "Engines that start on the first try.".into(),
+                location: "Low Earth Orbit".into(),
+                organization: true,
+                viewer_is_following: false,
+                ..Default::default()
+            }),
             Card::Person(PersonCard::default()),
             Card::Repo(RepoCard {
                 name_with_owner: "acme/rocket".into(),

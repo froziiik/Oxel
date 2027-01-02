@@ -43,15 +43,17 @@ fn changed() -> GitError {
     GitError::Changed("The branch or its remote changed. Check the pull request again.".into())
 }
 
+/// Compared as paths, because git writes `C:/a` where Windows says `C:\a`.
+fn is_folder(url: &str, folder: &str) -> bool {
+    Path::new(folder).is_absolute() && Path::new(url) == Path::new(folder)
+}
+
 impl Repo {
     pub(crate) fn pull_remote(&self, slug: &str) -> Result<Option<String>> {
         Ok(self
             .remotes()?
             .into_iter()
-            .find(|r| {
-                r.github.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(slug))
-                    || (Path::new(slug).is_absolute() && r.url == slug)
-            })
+            .find(|r| r.github.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(slug)) || is_folder(&r.url, slug))
             .map(|r| r.name))
     }
 
@@ -209,7 +211,7 @@ impl Repo {
         let url = urls.trim();
         if url.lines().count() != 1
             || !(crate::parse_github_url(url).is_some_and(|s| s.eq_ignore_ascii_case(&note.target.head_repo))
-                || (Path::new(url).is_absolute() && url == note.target.head_repo))
+                || is_folder(url, &note.target.head_repo))
         {
             return Err(changed());
         }

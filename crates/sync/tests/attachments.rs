@@ -332,7 +332,7 @@ fn says_what_is_missing() {
     let world = World::new("version=2.98.0");
     until("a look at gh", || world.engine().can_attach(1) != CanAttach::Looking);
     let CanAttach::No(why) = world.engine().can_attach(1) else { panic!("too old") };
-    assert_eq!(why, "this needs gh 2.99.0, and yours is 2.98.0. Run `brew upgrade gh`");
+    assert_eq!(why, format!("this needs gh 2.99.0, and yours is 2.98.0. {}", gh::UPGRADE));
     world.act(comment(PULL, world.text("Look:")));
     assert_eq!(world.refused(), why);
     world.engine().discard(&world.entry()).unwrap();

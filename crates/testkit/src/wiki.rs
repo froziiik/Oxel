@@ -1,6 +1,6 @@
 //! Local bare wiki repositories served over git's smart HTTP protocol.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::net::TcpStream;
@@ -15,7 +15,6 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use crate::{Request, State};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-static NEXT_INDEX: AtomicU64 = AtomicU64::new(1);
 
 const DEFAULT_DATE: &str = "2026-01-10T09:00:00Z";
 
@@ -47,9 +46,16 @@ impl Default for Wikis {
 
 impl Wikis {
     pub fn new() -> Self {
-        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("oxel-testkit-wikis-{}-{id}", std::process::id()));
-        fs::create_dir_all(&root).expect("create temp wiki root");
+        // Windows soon gives the number of a process to another one, which must not find half of what the first left.
+        let root = loop {
+            let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!("oxel-testkit-wikis-{}-{id}", std::process::id()));
+            match fs::create_dir(&root) {
+                Ok(()) => break root,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => panic!("create temp wiki root: {e}"),
+            }
+        };
         Self { root, inner: Mutex::new(WikiState::default()) }
     }
 
@@ -88,39 +94,26 @@ impl Wikis {
     ) -> String {
         let _guard = self.inner.lock().unwrap();
         let dir = self.repo_dir(repo);
-        let idx = TempIndex(dir.join(format!("tmp-index-{}", NEXT_INDEX.fetch_add(1, Ordering::Relaxed))));
-        let idx_str = idx.0.to_str().expect("utf8 index path");
-
         let parent = rev_parse_master(&dir);
+        let mut entries = BTreeMap::new();
         if let Some(parent_sha) = &parent {
-            git_with_env(&dir, &["read-tree", parent_sha], &[("GIT_INDEX_FILE", idx_str)]);
+            for line in git_in(&dir, &["ls-tree", "-r", "-z", parent_sha]).split('\0') {
+                if let Some((about, path)) = line.split_once('\t') {
+                    entries.insert(path.to_string(), about.to_string());
+                }
+            }
         }
-
         for (path, content) in files {
             match content {
                 Some(bytes) => {
                     let blob = git_stdin(&dir, &["hash-object", "-w", "--stdin"], bytes);
-                    let spec = format!("100644,{blob},{path}");
-                    git_with_env(
-                        &dir,
-                        &["update-index", "--add", "--cacheinfo", &spec],
-                        &[("GIT_INDEX_FILE", idx_str)],
-                    );
+                    entries.insert(path.to_string(), format!("100644 blob {blob}"));
                 }
-                None => {
-                    // Mode 0 via `--index-info` removes an entry without needing a work tree.
-                    let line = format!("0 0000000000000000000000000000000000000000\t{path}\n");
-                    git_stdin_env(
-                        &dir,
-                        &["update-index", "--index-info"],
-                        &[("GIT_INDEX_FILE", idx_str)],
-                        line.as_bytes(),
-                    );
-                }
+                None => drop(entries.remove(*path)),
             }
         }
 
-        let tree = git_with_env(&dir, &["write-tree"], &[("GIT_INDEX_FILE", idx_str)]);
+        let tree = make_tree(&dir, &entries);
         let email = author_email(author_name);
         let mut args = vec!["commit-tree", &tree];
         if let Some(parent_sha) = &parent {
@@ -201,13 +194,20 @@ impl Drop for Wikis {
     }
 }
 
-/// Removes the temporary index file even if a git command panics.
-struct TempIndex(PathBuf);
-
-impl Drop for TempIndex {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+/// Without an index, because Git for Windows refuses names such as `a:b.md` there. GitHub has such pages.
+fn make_tree(dir: &Path, entries: &BTreeMap<String, String>) -> String {
+    let mut lines = String::new();
+    let mut folders: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
+    for (path, about) in entries {
+        match path.split_once('/') {
+            Some((folder, rest)) => drop(folders.entry(folder).or_default().insert(rest.to_string(), about.clone())),
+            None => lines += &format!("{about}\t{path}\0"),
+        }
     }
+    for (name, inner) in folders {
+        lines += &format!("040000 tree {}\t{name}\0", make_tree(dir, &inner));
+    }
+    git_stdin(dir, &["mktree", "-z"], lines.as_bytes())
 }
 
 /// True when `path` targets `/{owner}/{name}.wiki.git/...`.
@@ -411,15 +411,8 @@ fn git_with_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
 }
 
 fn git_stdin(dir: &Path, args: &[&str], input: &[u8]) -> String {
-    git_stdin_env(dir, args, &[], input)
-}
-
-fn git_stdin_env(dir: &Path, args: &[&str], envs: &[(&str, &str)], input: &[u8]) -> String {
     let mut cmd = clean_git();
     cmd.arg("--git-dir").arg(dir).args(args);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn git");
     child.stdin.take().unwrap().write_all(input).expect("write git stdin");
     let out = child.wait_with_output().expect("wait git");

@@ -285,7 +285,7 @@ Folders with a page or more: `actions`, `agents`, `code`, `discussions`, `explor
   someone reads. The files ending in `checks.rs` are tests in a window, except `thread/checks.rs`.
 - **`code/`**: `folder.rs`, `file.rs` and `documents.rs` draw `CodePage`, `lines.rs` the lines, `kinds/` tables, notebooks, PDF, databases, sound, archives and pictures.
   Kinds that need all their bytes, and files over 1 MB, are loaded to disk first (`sync/src/whole.rs`), and PDF and HEIC are read by the
-  system (`sync/src/native.rs`). `ui/src/quick_look.rs` opens Quick Look. `render/src/files/fields.rs` finds what folds.
+  system on the Mac. `sync/src/native.rs` draws PDFs with `hayro` elsewhere, and asks Windows for HEIC. `ui/src/quick_look.rs` opens Quick Look. `render/src/files/fields.rs` finds what folds.
   `file.rs` also passes Mermaid, GeoJSON, TopoJSON, ASCII STL and Wavefront OBJ files to `document.rs` for local previews.
   `outline.rs` and `uses.rs` symbols, `about.rs` and `title.rs` what is around the files, `clone_search.rs` and `mac_results.rs` the search on this Mac.
 - **`project/`**: `model.rs`, `ops.rs` and `dates.rs` are pure functions, `table.rs`, `board.rs` and `roadmap.rs` the three layouts,
@@ -298,8 +298,8 @@ Folders with a page or more: `actions`, `agents`, `code`, `discussions`, `explor
   `background.rs` fetching open clones by itself (`git.fetch_every`). The first branch for a new local repository
   comes from `git.initial_branch` in Settings → Git, then Git’s `init.defaultBranch`, then `main`.
   Both the folder picker in `local/away.rs` and first-time publishing in `repos/publish.rs` use it.
-  `parts.rs` words of a line, splitting a hunk, selecting only spaces and the menu of a changed file, `stashes.rs` the dialogs for stashes, `remotes.rs`, `worktrees.rs`, `submodules.rs` and `positions.rs` lists beside the branches, `back.rs` the question before a branch goes back, `gone.rs` the banner that brings one back, `edit.rs` editing the lines of a hunk in the file (`Repo::edit_hunk`).
-- **`settings_page/`**: a file per section: `general.rs`, `account/` (`mod.rs`, `emails.rs`, `keys.rs`, `blocks.rs`, `checks.rs`), `usage.rs` (`usage/checks.rs`), `appearance.rs`, `shortcuts.rs` (`shortcuts_checks.rs`), `inbox.rs`, `alerts.rs`, `pulls.rs`, `git.rs`, `access.rs`,
+  `parts.rs` words of a line, splitting a hunk, selecting only spaces and the menu of a changed file, `stashes.rs` the dialogs for stashes, `remotes.rs`, `worktrees.rs`, `submodules.rs`, `lfs.rs` and `positions.rs` lists beside the branches, `back.rs` the question before a branch goes back, `gone.rs` the banner that brings one back, `edit.rs` editing the lines of a hunk in the file (`Repo::edit_hunk`).
+- **`settings_page/`**: a file per section: `general.rs`, `account/` (`mod.rs`, `emails.rs`, `keys.rs`, `blocks.rs`, `checks.rs`), `usage.rs` (`usage/checks.rs`), `appearance.rs`, `shortcuts.rs` (`shortcuts_checks.rs`), `inbox.rs`, `alerts.rs`, `pulls.rs`, `git.rs`, `access.rs`, `dependencies.rs`,
   `advanced.rs`, `storage.rs`, `diagnostics.rs`. `rows.rs` has the rows they are made of (with `Default` + `Reset` on changed rows). `catalog.rs` indexes every setting for search and "Changed only" (`search_checks.rs` tests it). `portable.rs` handles Export and Import dialogs. `preview.rs`, `themes.rs` and `fonts.rs` belong to `appearance.rs`. `settings_page.rs` has the sidebar search, filter, and list beside them.
 - **`repo_settings/`**: `form.rs` for settings that go through the outbox, `direct.rs` for those that go straight to GitHub, `danger.rs` for what can't be undone.
 
@@ -318,9 +318,9 @@ Folders with a page or more: `actions`, `agents`, `code`, `discussions`, `explor
 | `invitations.rs` | Invitations to repositories and organizations. Answers don't go through the outbox: `invitation:<account>:<which>` in the settings table says what was sent |
 | `notices.rs` | Finding what a notification is about by its title |
 | `places.rs` | The Downloads folder of each system |
-| `images.rs`, `video.rs`, `drawings.rs` | Pictures, first frames of videos, formulas and diagrams |
+| `images.rs`, `video.rs`, `drawings.rs` | Pictures, first frames of videos (AVFoundation on the Mac, `openh264` elsewhere), formulas and diagrams |
 | `transfers.rs` | Files of releases and artifacts, up and down |
-| `self_update.rs` | Loads a newer Oxel on the Mac, checks its signature and swaps the apps on a restart |
+| `self_update.rs` | Loads a newer Oxel, checks its signature and puts it in place on a restart: the app on the Mac, the installer on Windows, the AppImage on Linux. A Debian package is left alone |
 | `attachments.rs` | Pictures and videos in what the user writes |
 | `gh.rs` | The way through the user's `gh`, and who allowed it |
 | `live.rs` | `gh event listen` |
@@ -358,6 +358,7 @@ Methods of `Repo`, one file per subject. Most have no `//!` line, so:
 | `discard.rs` | Discarding with a way back (`Discarded`, `undo_discard`), files only marked as to be added or assumed unchanged |
 | `history.rs`, `graph.rs` | Log with its filters (hidden branches, first parent, merges closed), what isn't pushed, trees, files at a commit, blame, committing. The lines of the graph |
 | `submodules.rs` | Repositories inside a clone: list, update, newest, sync, add, remove. Refuses to touch one with changes, and keeps git's rules for addresses. Its page is `views/src/local/submodules.rs` |
+| `lfs.rs` | Local Git LFS via `git-lfs` (with offline `.gitattributes` and pointer fallback): status, install, track/untrack, pull, fetch, checkout, prune preview and prune, remote locks. Its view is `views/src/local/lfs.rs` |
 | `positions.rs` | Where a branch or HEAD was, from the reflog, in words |
 | `file_history.rs` | History and blame from the working copy, following renames and mapping lines to HEAD |
 | `compare.rs` | Comparing any two commits, branches, tags, stashes or the working copy |
@@ -373,7 +374,7 @@ Methods of `Repo`, one file per subject. Most have no `//!` line, so:
 | `find.rs` | Searching the history by words, person, dates, path and in the changes, with results as they come. Its page is `views/src/local/find.rs` |
 | `maintain.rs` | The space a clone takes, `git gc` and the tasks of `git maintenance` that throw nothing away, commits that nothing names, closed stashes among them. Git's own waiting times can't be shortened by a setting |
 | `ask.rs` | A commit message from the user's own command: it gets the staged diff, runs only on a click, has a time limit, and nothing it started stays |
-| `process_group.rs`, `shell.rs` | Process groups on Unix, job objects on Windows, and shell selection for bisect and commit messages |
+| `process_group.rs`, `shell.rs` | Process groups on Unix, job objects on Windows, shell selection for bisect and commit messages, and the `ssh-keygen` that came with Git for Windows |
 | `hooks.rs` | Committing while the hooks' output is read, stopping it with everything a hook started, and putting back what it changed. A plain commit that fails because git's cleanup hid HEAD for a moment is tried once more |
 | `branches.rs` | Branches and tags |
 | `check_out.rs` | Checking something out although the `post-checkout` hook fails |
@@ -410,7 +411,7 @@ lines around), `compare.rs` (two versions of a document or table), `paths.rs` (C
 |---|---|
 | `lib.rs` | Everything other crates may use, also what is passed on from gpui-kit |
 | `theme/mod.rs` | `Look`, `cx.palette()`, applying a theme |
-| `fonts.rs` | Installed font discovery in the background, fixed-width detection and missing-font fallback. Linux reads font metadata in a temporary index so the renderer only holds the faces it uses |
+| `fonts.rs` | Installed font discovery in the background, fixed-width detection and missing-font fallback. Linux and Windows read font metadata in a temporary index so the renderer only holds the faces it uses |
 | `theme/accent.rs`, `mix.rs`, `schemes.rs` | The accent color, working out colors, themes that aren't GitHub's |
 | `theme/palettes.rs`, `icons.rs` | **Generated** by `tools/primer/generate.py`. Don't edit |
 | `button.rs`, `assets.rs` | Buttons in GitHub's sizes. `octicon`, `emblem`, `menu_item` |

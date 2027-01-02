@@ -1,9 +1,9 @@
 //! A `post-checkout` hook that fails, as the one of LFS does without `git-lfs`. Git then ends with an error although
 //! everything is checked out.
-#![cfg(unix)]
 
 use git::{Repo, Verdict, WorktreeFrom};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,10 +19,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// 16 commits on `main`, `topic` beside the last one, and the hook.
 fn world() -> (TempDir, PathBuf, Repo) {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap().join("work");
+    let work = dunce::canonicalize(dir.path()).unwrap().join("work");
     fs::create_dir(&work).unwrap();
     git(&work, &["init", "-qb", "main"]);
-    for (key, value) in [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(&work, &["config", key, value]);
     }
     for i in 1..=16 {
@@ -40,6 +42,7 @@ fn world() -> (TempDir, PathBuf, Repo) {
     let hook = work.join(".git/hooks/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(&hook, "#!/bin/sh\necho 'git-lfs was not found' >&2\nexit 2\n").unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     let repo = Repo::open(&work).unwrap();
     (dir, work, repo)
@@ -79,7 +82,7 @@ fn a_branch_that_is_not_checked_out_is_merged_and_rebased() {
 #[test]
 fn a_worktree_and_a_branch_of_a_remote() {
     let (dir, work, repo) = world();
-    let path = dir.path().canonicalize().unwrap().join("beside");
+    let path = dunce::canonicalize(dir.path()).unwrap().join("beside");
     repo.add_worktree(&path, &WorktreeFrom::Branch("topic".into())).unwrap();
     assert_eq!(git(&path, &["symbolic-ref", "HEAD"]), "refs/heads/topic");
     assert!(repo.add_worktree(&path, &WorktreeFrom::Branch("topic".into())).is_err());
@@ -151,7 +154,7 @@ fn an_ignored_file_that_the_hook_made_stays_when_a_bisect_does_not_begin() {
 #[test]
 fn a_refused_switch_to_the_branch_that_is_there_is_an_error() {
     let (dir, work, repo) = world();
-    let bare = dir.path().canonicalize().unwrap().join("bare");
+    let bare = dunce::canonicalize(dir.path()).unwrap().join("bare");
     git(&work, &["init", "-q", "--bare", bare.to_str().unwrap()]);
     git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
     git(&work, &["push", "-q", "origin", "main~1:refs/heads/main"]);
@@ -165,7 +168,7 @@ fn a_refused_switch_to_the_branch_that_is_there_is_an_error() {
 #[test]
 fn the_first_branch_of_a_new_clone_comes_from_a_remote() {
     let (dir, work, _) = world();
-    let new = dir.path().canonicalize().unwrap().join("new");
+    let new = dunce::canonicalize(dir.path()).unwrap().join("new");
     git(dir.path(), &["init", "-qb", "main", new.to_str().unwrap()]);
     git(&new, &["remote", "add", "origin", work.to_str().unwrap()]);
     git(&new, &["fetch", "-q", "origin"]);

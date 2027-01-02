@@ -1,8 +1,8 @@
 //! Signing with keys made here, in a home of its own. The real `~/.ssh` and settings are never touched.
-#![cfg(unix)]
 
 use git::{CommitOptions, GitError, Repo, SignScope, SignState, SignWith, new_ssh_key, ssh_keys, try_ssh_key};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,11 +35,11 @@ fn world() -> World {
         (home, Mutex::new(()))
     });
     let turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-    let home = home.path().canonicalize().unwrap();
+    let home = dunce::canonicalize(home.path()).unwrap();
     let _ = fs::remove_dir_all(home.join(".ssh"));
     let _ = fs::remove_file(home.join("gitconfig"));
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     git(&work, &["config", "user.name", "Ann"]);
     git(&work, &["config", "user.email", "ann@oxel.dev"]);
@@ -83,8 +83,11 @@ fn from_no_key_to_a_verified_commit() {
     assert_eq!(ssh_keys(&w.home), std::slice::from_ref(&key));
     assert_eq!(key.comment, "ann@mac");
     assert!(key.line.starts_with("ssh-ed25519 ") && key.fingerprint.starts_with("SHA256:"));
-    let mode = |path: &str| fs::metadata(w.home.join(path)).unwrap().permissions().mode() & 0o777;
-    assert_eq!((mode(".ssh"), mode(".ssh/id_signing")), (0o700, 0o600));
+    #[cfg(unix)]
+    {
+        let mode = |path: &str| fs::metadata(w.home.join(path)).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(".ssh"), mode(".ssh/id_signing")), (0o700, 0o600));
+    }
     let path = key.path.clone().unwrap();
     try_ssh_key(&path).unwrap();
 
@@ -184,8 +187,11 @@ fn it_says_why_signing_failed() {
     let path = key.path.unwrap();
     let private = path.with_extension("");
     git(&w.work, &["config", "user.signingkey", path.to_str().unwrap()]);
-    fs::set_permissions(&private, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(why(commit(&w, "2")).contains("Other people"));
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(why(commit(&w, "2")).contains("Other people"));
+    }
     fs::remove_file(&private).unwrap();
     assert!(why(commit(&w, "3")).contains("Only the public half"));
     assert!(why(try_ssh_key(&path)).contains("Only the public half"));
@@ -209,6 +215,7 @@ fn it_says_why_signing_failed() {
     assert!(why(commit(&w, "6")).contains("isn't on this computer"));
     let fake = w.home.join("fake-gpg");
     fs::write(&fake, "#!/bin/sh\necho 'gpg: signing failed: No secret key' >&2\nexit 2\n").unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     git(&w.work, &["config", "gpg.program", fake.to_str().unwrap()]);
     assert!(why(commit(&w, "7")).contains("no private key"));

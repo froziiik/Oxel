@@ -27,9 +27,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// `main` is checked out. Merging `topic` conflicts in `a folder/ä.txt`.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
-    for (key, value) in [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(&work, &["config", key, value]);
     }
     fs::create_dir(work.join("a folder")).unwrap();
@@ -98,7 +100,15 @@ fn a_remembered_solution_is_filled_in_but_not_marked_as_resolved() {
 
 #[test]
 fn forgetting_a_solution_brings_the_conflict_back() {
+    // Git for Windows has the second unless told otherwise, and git alone doesn't forget there.
+    for line_ends in ["false", "true"] {
+        forget_and_solve_again(line_ends);
+    }
+}
+
+fn forget_and_solve_again(line_ends: &str) {
     let w = world();
+    git(&w.work, &["config", "core.autocrlf", line_ends]);
     w.repo.remember_conflicts(true).unwrap();
     solve_once(&w);
     assert!(w.repo.forget_solution(FILE).is_err(), "no conflict is open");

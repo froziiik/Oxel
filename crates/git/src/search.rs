@@ -10,6 +10,7 @@ use std::{
 
 use crate::{
     GitError, Repo, Result,
+    process_group::Group,
     run::{base_command, validate_name},
 };
 
@@ -54,19 +55,35 @@ const END: &str = "\x1b[m";
 /// Text on screen has no tab stops.
 const TAB: &str = "    ";
 
+/// Git with the programs it starts. Git for Windows is one that only starts the real git, which would go on alone.
+struct Running {
+    child: Child,
+    group: Group,
+}
+
+impl std::fmt::Debug for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Running").field(&self.child.id()).finish()
+    }
+}
+
+impl Running {
+    fn end(&mut self) {
+        // Once it is over and waited for, its number may belong to another program.
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.group.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 /// Stops a search from another thread. Dropping it stops the search as well.
 #[derive(Debug)]
-pub struct StopSearch(Arc<Mutex<Child>>);
+pub struct StopSearch(Arc<Mutex<Running>>);
 
 impl StopSearch {
     pub fn stop(&self) {
-        let mut child = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        // The results may already have been dropped without calling problem().
-        if child.kill().is_ok() {
-            let _ = child.wait();
-        } else {
-            let _ = child.try_wait();
-        }
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).end();
     }
 }
 
@@ -78,7 +95,7 @@ impl Drop for StopSearch {
 
 /// The lines found so far. Reading the next one waits for git.
 pub struct FoundLines {
-    child: Arc<Mutex<Child>>,
+    running: Arc<Mutex<Running>>,
     out: Option<BufReader<ChildStdout>>,
     stderr: Option<std::thread::JoinHandle<String>>,
     prefix: String,
@@ -116,7 +133,7 @@ impl FoundLines {
     pub fn problem(mut self) -> Option<GitError> {
         // Git waits forever for someone to read what is left.
         self.out.take();
-        let status = self.child.lock().ok()?.wait().ok()?;
+        let status = self.running.lock().ok()?.child.wait().ok()?;
         let stderr = self.stderr.take().and_then(|h| h.join().ok()).unwrap_or_default();
         // 1 means nothing was found, and no code that something stopped it.
         let failed = status.code().is_some_and(|code| code > 1);
@@ -128,9 +145,8 @@ impl FoundLines {
 impl Drop for FoundLines {
     fn drop(&mut self) {
         self.out.take();
-        if let Ok(mut child) = self.child.lock() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Ok(mut running) = self.running.lock() {
+            running.end();
         }
         if let Some(handle) = self.stderr.take() {
             let _ = handle.join();
@@ -206,7 +222,7 @@ impl Repo {
         cmd.arg("--").args(&search.paths);
         cmd.args(search.without.iter().map(|path| format!(":(exclude){path}")));
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = cmd.spawn()?;
+        let (mut child, group) = Group::spawn(&mut cmd)?;
         let out = child.stdout.take().ok_or_else(|| GitError::InvalidInput("git has no output".into()))?;
         let stderr_pipe = child.stderr.take();
         let stderr = std::thread::spawn(move || {
@@ -217,9 +233,9 @@ impl Repo {
             }
             String::from_utf8_lossy(&buf).into_owned()
         });
-        let child = Arc::new(Mutex::new(child));
+        let running = Arc::new(Mutex::new(Running { child, group }));
         let lines = FoundLines {
-            child: child.clone(),
+            running: running.clone(),
             out: BufReader::new(out).into(),
             stderr: Some(stderr),
             prefix,
@@ -227,7 +243,7 @@ impl Repo {
             disk: search.rev.is_none().then(|| self.path().to_path_buf()),
             last: Default::default(),
         };
-        Ok((lines, StopSearch(child)))
+        Ok((lines, StopSearch(running)))
     }
 }
 

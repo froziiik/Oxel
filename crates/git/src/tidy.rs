@@ -172,7 +172,8 @@ impl Repo {
         if now != *seen {
             return refuse("something changed in this clone meanwhile. Look again");
         }
-        Ok(trash(&folder)?)
+        // Without the prefix `\\?\` of a real path on Windows, which its Recycle Bin doesn't take.
+        Ok(trash(dunce::simplified(&folder))?)
     }
 
     /// Makes a repository of a folder that isn't in one, on this branch. Its files stay as they are, and nothing is committed.
@@ -187,13 +188,15 @@ impl Repo {
         {
             return refuse("this folder holds everything of yours. Choose one inside it".into());
         }
-        if let Ok(outer) = Self::discover(&folder) {
+        // Git doesn't take the prefix `\\?\` of a real path on Windows.
+        let folder = dunce::simplified(&folder);
+        if let Ok(outer) = Self::discover(folder) {
             return refuse(format!("{} is in a repository already", outer.path().display()));
         }
-        run_git(&folder, ["check-ref-format", "--branch", branch], None, &[], true, true)
+        run_git(folder, ["check-ref-format", "--branch", branch], None, &[], true, true)
             .map_err(|_| GitError::InvalidInput(format!("{branch} can't be the name of a branch")))?;
-        run_git(&folder, ["init", "--quiet", &format!("--initial-branch={branch}")], None, &[], false, true)?;
-        Self::open(&folder)
+        run_git(folder, ["init", "--quiet", &format!("--initial-branch={branch}")], None, &[], false, true)?;
+        Self::open(folder)
     }
 
     /// The first branch that git gives new repositories on this Mac.

@@ -28,7 +28,7 @@ fn commit(work: &Path, file: &str, text: &str) {
 /// `main` and `topic` went apart, each with a file of its own. `other` is checked out, at the first commit.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false")] {
         git(&work, &["config", key, value]);

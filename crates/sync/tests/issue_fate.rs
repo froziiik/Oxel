@@ -271,7 +271,7 @@ fn a_lost_connection_is_unknown_and_never_sent_again() {
 
 #[test]
 fn without_a_connection_it_does_not_wait_for_one() {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = testkit::quiet_port();
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path());
     let engine = engine(&store, dir.path(), &format!("http://127.0.0.1:{port}"));

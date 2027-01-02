@@ -177,7 +177,15 @@ fn team_text(account: u64, org: &str, team: &Team, mine: bool, cx: &App) -> Div 
             vstack(2.)
                 .flex_1()
                 .min_w_0()
-                .child(hstack(8.).child(leads_to(title, account, route)).children(team_marks(team, mine, cx)))
+                .child(
+                    hstack(8.)
+                        .child(cards::pointed(
+                            leads_to(title, account, route),
+                            account,
+                            Subject::Team { org: org.into(), slug: team.slug.clone() },
+                        ))
+                        .children(team_marks(team, mine, cx)),
+                )
                 .children(
                     some(&team.description)
                         .map(|text| div().text_size(px(12.)).text_color(color(p.fg_muted)).truncate().child(text)),

@@ -51,7 +51,7 @@ struct Case {
 impl Case {
     fn new(conflict: bool, fork: bool) -> Self {
         let dir = TempDir::new().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         for name in ["base.git", "fork.git"] {
             git(&root, &["init", "--bare", "-b", "main", name]);
         }

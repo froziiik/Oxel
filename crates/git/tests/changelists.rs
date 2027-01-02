@@ -1,8 +1,8 @@
 //! Committing only some files: everything else has to stay as it was, whatever happens.
-#![cfg(unix)]
 
 use git::{Check, CommitOptions, Committed, Repo, Stop};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,7 +23,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 fn empty() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [
         ("user.name", "Ann"),
@@ -62,7 +62,11 @@ fn world() -> World {
     fs::remove_file(w.work.join("gone.txt")).unwrap();
     git(&w.work, &["rm", "-q", "gone-staged.txt"]);
     git(&w.work, &["mv", "moved.txt", "to.txt"]);
+    #[cfg(unix)]
     fs::set_permissions(w.work.join("mode.txt"), fs::Permissions::from_mode(0o755)).unwrap();
+    // Windows has no such permission, so there it's another change.
+    #[cfg(windows)]
+    write("mode.txt", "two\n");
     write("out-new.txt", "not known\n");
     write("out-staged-new.txt", "known\n");
     write("later.txt", "later\n");
@@ -77,6 +81,7 @@ fn hook(w: &World, name: &str, script: &str) {
     let path = w.work.join(".git/hooks").join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -90,7 +95,10 @@ fn picture(w: &World, but: &[&str]) -> Vec<String> {
     for path in names.iter().filter(|p| p.is_file()) {
         let name = path.file_name().unwrap().to_str().unwrap();
         if !but.contains(&name) {
+            #[cfg(unix)]
             let mode = fs::metadata(path).unwrap().permissions().mode();
+            #[cfg(windows)]
+            let mode = 0;
             all.push(format!("{name} {mode:o} {:?}", fs::read_to_string(path).unwrap()));
         }
     }

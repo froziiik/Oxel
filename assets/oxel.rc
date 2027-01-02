@@ -1,1 +1,43 @@
 1 ICON "Oxel.ico"
+
+#ifndef OXEL_VER_MAJOR
+#define OXEL_VER_MAJOR 0
+#endif
+#ifndef OXEL_VER_MINOR
+#define OXEL_VER_MINOR 0
+#endif
+#ifndef OXEL_VER_PATCH
+#define OXEL_VER_PATCH 0
+#endif
+#ifndef OXEL_VER_STR
+#define OXEL_VER_STR "0.0.0"
+#endif
+
+1 VERSIONINFO
+FILEVERSION     OXEL_VER_MAJOR,OXEL_VER_MINOR,OXEL_VER_PATCH,0
+PRODUCTVERSION  OXEL_VER_MAJOR,OXEL_VER_MINOR,OXEL_VER_PATCH,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x40004L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Oxel"
+            VALUE "FileDescription",  "Oxel - GitHub and Git desktop client"
+            VALUE "FileVersion",      OXEL_VER_STR
+            VALUE "InternalName",     "oxel"
+            VALUE "LegalCopyright",   "GPL-3.0-or-later. Not affiliated with GitHub."
+            VALUE "OriginalFilename", "oxel.exe"
+            VALUE "ProductName",      "Oxel"
+            VALUE "ProductVersion",   OXEL_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -31,6 +31,7 @@ pub struct ClonesPage {
     clone_open: bool,
     no_history: bool,
     no_contents: bool,
+    skip_lfs: bool,
     folders: Entity<InputState>,
     pub(super) show_hidden: bool,
     url_input: Entity<InputState>,
@@ -135,6 +136,7 @@ impl ClonesPage {
             clone_open,
             no_history: false,
             no_contents: false,
+            skip_lfs: false,
             folders: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Only these folders, with commas between them")),
             show_hidden: false,
@@ -236,6 +238,7 @@ impl ClonesPage {
         let options = CloneOptions {
             no_history: self.no_history,
             no_contents: self.no_contents,
+            skip_lfs: self.skip_lfs,
             folders: self
                 .folders
                 .read(cx)
@@ -524,6 +527,15 @@ impl Render for ClonesPage {
                         .checked(self.no_contents)
                         .on_change(cx.listener(|this, on: &bool, _, cx| {
                             this.no_contents = *on;
+                            cx.notify()
+                        })),
+                )
+                .child(
+                    Checkbox::new("skip-lfs")
+                        .label("Git LFS files (keep pointers until downloaded)")
+                        .checked(self.skip_lfs)
+                        .on_change(cx.listener(|this, on: &bool, _, cx| {
+                            this.skip_lfs = *on;
                             cx.notify()
                         })),
                 )

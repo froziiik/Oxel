@@ -13,10 +13,22 @@ pub(crate) fn obstacle() -> Option<&'static str> {
 
 /// Whether the computer is on its charger, or has no battery.
 pub fn plugged_in() -> bool {
-    battery().is_none()
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "IOKit", kind = "framework")]
+        unsafe extern "C" {
+            fn IOPSGetTimeRemainingEstimate() -> f64;
+        }
+        // SAFETY: takes no arguments and returns a scalar. -2 stands for "unlimited" (on AC power or no battery).
+        unsafe { IOPSGetTimeRemainingEstimate() == -2. }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        battery().is_none()
+    }
 }
 
-/// Cached [`plugged_in`] (60 s TTL) for pointer prefetch. Call off the UI thread.
+/// Cached [`plugged_in`] (60 s TTL) for polling and pointer prefetch.
 pub fn plugged_in_cached() -> bool {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
@@ -34,6 +46,11 @@ pub fn plugged_in_cached() -> bool {
         *guard = Some((Instant::now(), value));
     }
     value
+}
+
+/// Whether the battery has at least this share, in percent, or isn't in use. One that can't be read counts as empty.
+pub fn lasts(enough: u8) -> bool {
+    plugged_in() || battery().is_some_and(|charge| charge >= enough)
 }
 
 /// The charge in percent while on battery.
@@ -64,7 +81,29 @@ fn battery() -> Option<u8> {
     })
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn battery() -> Option<u8> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: `status` is a valid mutable `SYSTEM_POWER_STATUS` buffer.
+    let ok = unsafe { GetSystemPowerStatus(&raw mut status) };
+    (ok != 0).then(|| parse_windows_power(status.ACLineStatus, status.BatteryFlag, status.BatteryLifePercent))?
+}
+
+/// `None` when on AC power, desktop without a battery, or status is unknown.
+#[cfg(any(windows, test))]
+fn parse_windows_power(ac_line: u8, battery_flag: u8, percent: u8) -> Option<u8> {
+    // ACLineStatus: 0 = offline (battery), 1 = online (AC), 255 = unknown.
+    // BatteryFlag: 128 = no system battery, 255 = unknown.
+    if ac_line != 0 || battery_flag == 128 || battery_flag == 255 {
+        return None;
+    }
+    // BatteryLifePercent is 0..=100, or 255 when unknown while on battery.
+    Some(percent.min(100))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn battery() -> Option<u8> {
     None
 }
@@ -116,7 +155,138 @@ fn costly() -> bool {
     COSTLY.load(Ordering::Relaxed)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn costly() -> bool {
+    cached_costly(|| {
+        let Ok(conn) = zbus::blocking::Connection::system() else { return false };
+        let Ok(proxy) = zbus::blocking::Proxy::new(
+            &conn,
+            "org.freedesktop.NetworkManager",
+            "/org/freedesktop/NetworkManager",
+            "org.freedesktop.NetworkManager",
+        ) else {
+            return false;
+        };
+        proxy.get_property::<u32>("Metered").map(nm_metered_is_costly).unwrap_or(false)
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn nm_metered_is_costly(metered: u32) -> bool {
+    // NMMetered: 1 = NM_METERED_YES, 3 = NM_METERED_GUESS_YES.
+    matches!(metered, 1 | 3)
+}
+
+#[cfg(windows)]
+fn costly() -> bool {
+    cached_costly(windows_costly)
+}
+
+#[cfg(windows)]
+fn windows_costly() -> bool {
+    use std::ffi::c_void;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows_sys::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::core::{GUID, HRESULT};
+
+    const CLSID_NETWORK_LIST_MANAGER: GUID = GUID::from_u128(0xdcb00c01_570f_4a9b_8d69_199fdba5723b);
+    const IID_INETWORK_COST_MANAGER: GUID = GUID::from_u128(0xdcb00008_570f_4a9b_8d69_199fdba5723b);
+
+    #[repr(C)]
+    struct INetworkCostManagerVtbl {
+        _query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+        _add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        get_cost: unsafe extern "system" fn(*mut c_void, *mut u32, *const c_void) -> HRESULT,
+    }
+
+    struct ComInit(bool);
+    impl Drop for ComInit {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: matches a successful `CoInitializeEx` on this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct ComPtr(*mut c_void);
+    impl Drop for ComPtr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` is a valid `INetworkCostManager` COM interface pointer.
+                unsafe {
+                    let vtbl = *(self.0 as *const *const INetworkCostManagerVtbl);
+                    ((*vtbl).release)(self.0);
+                }
+            }
+        }
+    }
+
+    // SAFETY: standard COM initialization on the current thread.
+    let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_MULTITHREADED as u32) };
+    if hr != S_OK && hr != S_FALSE && hr != RPC_E_CHANGED_MODE {
+        return false;
+    }
+    let _com = ComInit(hr == S_OK || hr == S_FALSE);
+
+    let mut raw: *mut c_void = ptr::null_mut();
+    // SAFETY: valid CLSID/IID pair; receives an `INetworkCostManager` pointer on success.
+    let hr = unsafe {
+        CoCreateInstance(
+            &CLSID_NETWORK_LIST_MANAGER,
+            ptr::null_mut(),
+            CLSCTX_ALL,
+            &IID_INETWORK_COST_MANAGER,
+            &raw mut raw,
+        )
+    };
+    if hr != S_OK || raw.is_null() {
+        return false;
+    }
+    let manager = ComPtr(raw);
+
+    let mut cost: u32 = 0;
+    // SAFETY: `manager.0` is a live `INetworkCostManager` whose vtable slot 3 is `GetCost`.
+    let hr = unsafe {
+        let vtbl = *(manager.0 as *const *const INetworkCostManagerVtbl);
+        ((*vtbl).get_cost)(manager.0, &raw mut cost, ptr::null())
+    };
+    hr == S_OK && windows_cost_is_costly(cost)
+}
+
+#[cfg(any(windows, test))]
+fn windows_cost_is_costly(cost: u32) -> bool {
+    // NLM_CONNECTION_COST: FIXED (0x2), VARIABLE (0x4), OVERDATALIMIT (0x10000),
+    // ROAMING (0x40000), APPROACHINGDATALIMIT (0x80000).
+    const COSTLY: u32 = 0x0002 | 0x0004 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000;
+    (cost & COSTLY) != 0
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn cached_costly(query: fn() -> bool) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
+    let cell = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cell.lock()
+        && let Some((at, value)) = *guard
+        && at.elapsed() < Duration::from_secs(60)
+    {
+        return value;
+    }
+    let value = query();
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some((Instant::now(), value));
+    }
+    value
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn costly() -> bool {
     false
 }
@@ -127,4 +297,30 @@ fn the_charge_counts_only_on_battery() {
     assert_eq!(read_pmset(&format!("Now drawing from 'Battery Power'\n {line}")), Some(29));
     assert_eq!(read_pmset(&format!("Now drawing from 'AC Power'\n {line}")), None);
     assert_eq!(read_pmset(""), None);
+}
+
+#[test]
+fn windows_power_status_counts_only_on_battery() {
+    assert_eq!(parse_windows_power(0, 1, 25), Some(25));
+    assert_eq!(parse_windows_power(0, 2, 255), Some(100));
+    assert_eq!(parse_windows_power(1, 1, 25), None);
+    assert_eq!(parse_windows_power(0, 128, 255), None);
+    assert_eq!(parse_windows_power(255, 1, 50), None);
+}
+
+#[test]
+fn metered_network_flags_match_platform_values() {
+    assert!(!nm_metered_is_costly(0));
+    assert!(nm_metered_is_costly(1));
+    assert!(!nm_metered_is_costly(2));
+    assert!(nm_metered_is_costly(3));
+    assert!(!nm_metered_is_costly(4));
+
+    assert!(!windows_cost_is_costly(0x0000));
+    assert!(!windows_cost_is_costly(0x0001));
+    assert!(windows_cost_is_costly(0x0002));
+    assert!(windows_cost_is_costly(0x0004));
+    assert!(windows_cost_is_costly(0x0001_0001));
+    assert!(windows_cost_is_costly(0x0004_0000));
+    assert!(windows_cost_is_costly(0x0008_0000));
 }

@@ -38,7 +38,8 @@ fn history(repo: &Repo, path: &str, lines: Option<(usize, usize)>) -> git::Resul
 fn renames() {
     let (dir, repo) = setup();
     let p = dir.path();
-    let name = "new : [file";
+    // Windows has no files with a colon.
+    let name = if cfg!(windows) { "new [file" } else { "new : [file" };
     git(p, &["mv", "one", name]);
     for lines in [None, Some((2, 2))] {
         assert_eq!(history(&repo, name, lines).unwrap(), ["start"]);

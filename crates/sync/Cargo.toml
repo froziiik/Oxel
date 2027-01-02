@@ -30,7 +30,18 @@ zeroize = "1"
 tempfile = "3"
 
 [dev-dependencies]
+dunce = "1"
+hayro = "0.10.0"
+mp4 = "0.14"
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+oxideav-avif = "0.0.22"
 testkit = { path = "../testkit" }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+hayro = "0.10.0"
+mp4 = "0.14"
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+oxideav-avif = "0.0.22"
 
 # The first picture of a video, which macOS makes.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -44,6 +55,10 @@ objc2-core-media = { version = "0.3", default-features = false, features = ["std
 objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFDocument", "PDFPage", "objc2-app-kit", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSString", "NSURL", "NSError"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [target.'cfg(windows)'.dependencies]
 jiff = "0.2.46"
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Power", "Win32_UI_Shell"] }

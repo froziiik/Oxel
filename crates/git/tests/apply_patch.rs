@@ -28,7 +28,9 @@ fn commit(dir: &Path, message: &str) {
 }
 
 fn setup(dir: &Path) {
-    for (key, value) in [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Me"), ("user.email", "me@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(dir, &["config", key, value]);
     }
 }
@@ -45,7 +47,7 @@ fn world() -> (TempDir, Repo, Vec<u8>) {
     write(&mine, "a.txt", TEN);
     write(&mine, "other.txt", "other\n");
     commit(&mine, "Start");
-    git(folder.path(), &["clone", "-q", "mine", "theirs"]);
+    git(folder.path(), &["clone", "-q", "-c", "core.autocrlf=false", "mine", "theirs"]);
     setup(&theirs);
     git(&theirs, &["config", "user.name", "Jörg Fremd"]);
     write(&theirs, "new file.txt", "new\n");
@@ -307,7 +309,8 @@ fn nothing_outside_the_clone_or_in_git() {
     // Through a link that the same patch makes.
     let link = format!(
         "diff --git a/out b/out\nnew file mode 120000\n--- /dev/null\n+++ b/out\n@@ -0,0 +1 @@\n+{}\n\\ No newline at end of file\n",
-        folder.path().display()
+        // As git writes it. On Windows a link with `\\` in it reads back with `/`, so it would look changed.
+        folder.path().display().to_string().replace('\\', "/")
     );
     let both = [mail(&link), mail(&adds("out/file.txt", "100644", "bad"))].concat();
     let patch = patch(&repo, &both);
@@ -319,6 +322,7 @@ fn nothing_outside_the_clone_or_in_git() {
     assert!(!folder.path().join("out.txt").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn no_hook_and_no_filter_runs_because_of_it() {
     let (folder, repo, _) = world();
@@ -374,6 +378,7 @@ fn before_the_first_commit() {
     let empty = folder.path().join("empty");
     fs::create_dir(&empty).expect("make it");
     git(&empty, &["init", "-qb", "main"]);
+    setup(&empty);
     let repo = Repo::open(&empty).expect("open");
     let diff = [adds("one.txt", "100644", "one"), adds(".gitattributes", "100644", "* text")].concat();
     assert!(refused(repo.apply_as_commits(&patch(&repo, &mail(&diff)))).contains("as changes"));
@@ -384,6 +389,7 @@ fn before_the_first_commit() {
     assert!(refused(repo.apply_as_changes(&patch(&repo, &series))).contains("doesn't fit"));
 }
 
+#[cfg(unix)]
 #[test]
 fn settling_a_conflict_runs_no_hook_of_the_patch() {
     let (folder, repo, _) = world();

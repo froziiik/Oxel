@@ -66,7 +66,7 @@ fn an_old_one_says_what_it_lacks() {
     let fake = Fake::new("version=2.80.0");
     let gh = fake.gh();
     let old = gh.accounts().unwrap_err();
-    assert_eq!(old.to_string(), "this needs gh 2.81.0, and yours is 2.80.0. Run `brew upgrade gh`");
+    assert_eq!(old.to_string(), format!("this needs gh 2.81.0, and yours is 2.80.0. {}", gh::UPGRADE));
     // It doesn't know a flag that is always tried. Requests work without it.
     assert_eq!(body(&gh.api(&get("/canned/list"), "mona-dev").unwrap()), "[1,2]");
 }

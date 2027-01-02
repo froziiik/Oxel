@@ -1,5 +1,4 @@
 //! What helps with a message, and what is checked before a commit. On repositories made for each test.
-#![cfg(unix)]
 
 use git::{Check, CommitOptions, Counts, Finding, Repo, email_counts, with_trailers};
 use std::fs;
@@ -28,7 +27,7 @@ fn write(dir: &Path, file: &str, text: impl AsRef<[u8]>) {
 
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [
         ("user.name", "Ann"),
@@ -200,6 +199,7 @@ fn big_files_and_odd_ones() {
     fs::File::create(w.work.join("big.bin")).unwrap().set_len(50_000_001).unwrap();
     write(&w.work, "small.bin", [0, 159, 146, 150]);
     write(&w.work, "gone.txt", "x\n");
+    #[cfg(unix)]
     std::os::unix::fs::symlink("gone.txt", w.work.join("link")).unwrap();
     git(&w.work, &["add", "-A"]);
     let found = w.repo.check_staged(&Check::ALL).unwrap();

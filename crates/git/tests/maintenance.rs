@@ -31,10 +31,12 @@ fn commit(work: &Path, text: &str) -> String {
 
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap().join("work");
+    let work = dunce::canonicalize(dir.path()).unwrap().join("work");
     fs::create_dir(&work).unwrap();
     git(&work, &["init", "-qb", "main"]);
-    for (key, value) in [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false")] {
+    for (key, value) in
+        [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
         git(&work, &["config", key, value]);
     }
     fs::write(work.join("a.txt"), "one").unwrap();
@@ -51,12 +53,41 @@ fn lost(w: &World, subject: &str) -> String {
 
 /// Makes everything that git has so far look three weeks old, longer than it waits.
 fn age(w: &World) {
-    let done = Command::new("sh")
-        .current_dir(&w.work)
-        .args(["-c", "find .git/objects -type f -exec touch -t \"$(date -v-21d +%Y%m%d%H%M 2>/dev/null || date -d '21 days ago' +%Y%m%d%H%M)\" {} +"])
-        .status()
-        .unwrap();
-    assert!(done.success());
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(21 * 86_400);
+    fn walk(dir: &Path, old: std::time::SystemTime) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, old);
+            } else if path.is_file() {
+                let orig = fs::metadata(&path).unwrap().permissions();
+                let readonly = orig.readonly();
+                if readonly {
+                    #[cfg(unix)]
+                    let writable = {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::Permissions::from_mode(orig.mode() | 0o200)
+                    };
+                    #[cfg(not(unix))]
+                    #[expect(
+                        clippy::permissions_set_readonly_false,
+                        reason = "it only makes files world-writable on Unix"
+                    )]
+                    let writable = {
+                        let mut p = orig.clone();
+                        p.set_readonly(false);
+                        p
+                    };
+                    fs::set_permissions(&path, writable).unwrap();
+                }
+                fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+                if readonly {
+                    fs::set_permissions(&path, orig).unwrap();
+                }
+            }
+        }
+    }
+    walk(&w.work.join(".git/objects"), old);
 }
 
 fn has(w: &World, oid: &str) -> bool {
@@ -152,8 +183,10 @@ fn nothing_is_fetched_or_set_up() {
 #[test]
 fn the_space_shrinks_and_a_second_run_waits() {
     let w = world();
+    // Lines that hardly compress alone, so that packing them saves space wherever it is counted in whole files.
+    let lines: String = (1..500_u32).map(|n| format!("{}\n", n.wrapping_mul(2_654_435_761))).collect();
     for i in 0..20 {
-        commit(&w.work, &format!("text {i}\n").repeat(500));
+        commit(&w.work, &format!("text {i}\n{lines}"));
     }
     let before = w.repo.space().unwrap();
     assert!(before.loose >= 60 && before.packs == 0 && before.bytes > 0, "{before:?}");
@@ -164,12 +197,15 @@ fn the_space_shrinks_and_a_second_run_waits() {
     let after = w.repo.space().unwrap();
     assert!(after.loose == 0 && after.packs == 1 && after.bytes < before.bytes, "{after:?}");
 
-    let host = Command::new("uname").arg("-n").output().unwrap();
-    assert!(host.status.success());
-    let pid = format!("{} {}", std::process::id(), String::from_utf8_lossy(&host.stdout).trim());
-    fs::write(w.work.join(".git/gc.pid"), pid).unwrap();
-    let said = w.repo.tidy_up(Upkeep::Full, &Stop::default()).unwrap_err().to_string();
-    assert!(said.contains("already tidying"), "{said}");
+    #[cfg(unix)]
+    {
+        let host = Command::new("uname").arg("-n").output().unwrap();
+        assert!(host.status.success());
+        let pid = format!("{} {}", std::process::id(), String::from_utf8_lossy(&host.stdout).trim());
+        fs::write(w.work.join(".git/gc.pid"), pid).unwrap();
+        let said = w.repo.tidy_up(Upkeep::Full, &Stop::default()).unwrap_err().to_string();
+        assert!(said.contains("already tidying"), "{said}");
+    }
 }
 
 #[test]

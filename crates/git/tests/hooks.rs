@@ -1,8 +1,8 @@
 //! Commits with hooks: what they print, stopping them, and going without them.
-#![cfg(unix)]
 
 use git::{CommitOptions, Committed, Repo, Stop};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +25,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// One commit, `a.txt` staged as "two" and "three" on disk.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [
         ("user.name", "Ann"),
@@ -51,6 +51,8 @@ fn hook(w: &World, name: &str, script: &str) {
     let path = w.work.join(".git/hooks").join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    // Git for Windows runs all that are there.
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -140,6 +142,7 @@ fn stopping_ends_the_whole_group_and_leaves_everything_as_it_was() {
     assert!(matches!(commit(&w, false, None).0, Ok(Committed::Done(_))));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_thread_that_blocks_signals_can_still_stop_a_hook() {
     let w = world();

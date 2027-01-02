@@ -336,7 +336,7 @@ jobs:
           $installer = (Get-Item dist/*.exe).FullName
           $setup = Start-Process $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($setup.ExitCode) { exit $setup.ExitCode }
-          python tools/smoke-package.py "$env:LOCALAPPDATA\Programs\Oxel\oxel.exe"
+          python tools/smoke-package.py "$env:LOCALAPPDATA\Programs\Oxel\oxel.exe" --installer $installer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-FileHash dist/*.exe -Algorithm SHA256 | ForEach-Object {
             "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)"

@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["spikes", "vendor/zbus"]
 
 [workspace.package]
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false

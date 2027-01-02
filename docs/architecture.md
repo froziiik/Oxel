@@ -322,7 +322,7 @@ Read [gpui-notes.md](gpui-notes.md) before writing UI. It lists the traps with f
 |---|---|
 | `~/Library/Application Support/Oxel/` | `oxel.db`, pictures, wikis, attachments, lock files. `OXEL_HOME` moves it |
 | `~/.config/oxel/settings.toml` | The settings. With `OXEL_HOME` they are in that folder instead |
-| Keychain, service `dev.oxel.Oxel` | One item per account |
+| Keychain, service `Oxel` (migrated from `dev.oxel.Oxel`) | One item per account |
 | `.git/oxel/undo.json` in a clone | What can be undone there |
 | `.git/oxel/bisect.json` in a clone | The stash that a bisect brings back |
 
@@ -350,4 +350,12 @@ Opening an issue adds a fenced report to a local draft. The user reviews and sen
 At 512 KB the next line moves `logs/oxel.log` to `logs/oxel.old.log`, replacing the previous copy. Diagnostics copies up to
 64 KB of whole lines across both files. It asks for GitHub's limits only when opened.
 
-Code that catches panics on purpose runs in `crash::caught`. A crash outside of Rust, such as a signal, leaves no report.
+Code that catches panics on purpose runs in `crash::caught`. Outside of Rust, a fatal signal
+(`crash/signals.rs`) or an unhandled exception on Windows (`crash/windows.rs`) leaves a smaller report with the build, the system and its number.
+
+### Sign-ins during a Mac update
+
+Restart preparation runs off the window thread. The old process stops renewing under the account locks once the helper
+succeeds. A failed handoff restores missing items and leaves the app running. The new version reads the current Keychain
+service first. Only after the first window opens does it migrate remaining legacy items and remove the old copies.
+Rollback to rc.5 can use the old item unless GitHub has already invalidated it through renewal. In that case sign in again.

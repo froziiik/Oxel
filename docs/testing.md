@@ -9,7 +9,7 @@
 tools/run.sh --release
 ```
 
-It builds, signs and starts the app. Always start it this way. An unsigned build makes macOS ask for Keychain access every time.
+It builds and starts the app, on Windows from Git Bash. On a Mac it signs it too, so always start it this way there: an unsigned build makes macOS ask for Keychain access every time.
 
 **With a real account, only read.** Try every change on the demo GitHub. `OXEL_READ_ONLY=1` blocks all changes to GitHub.
 
@@ -83,6 +83,7 @@ The engine is the first field, so that it's dropped before the server it still a
 | `fail_next(method, path, status, headers, json)` | Refuses one request |
 | `refuse_next_change(message)` | Refuses the next GraphQL mutation |
 | `set_offline(true)`, `hold()` | No connection, or no answer until the guard is dropped |
+| `testkit::quiet_port()`, `start_configured(port, …)` | A port without a server for now, and the server that comes later. Never free a port of the system for this: another test gets it |
 | `hold_answer(method, path)` | The next answer to this is made at once but sent when the guard is dropped, as if something changed while it was on its way |
 | `requests()` | What was asked so far |
 
@@ -109,10 +110,10 @@ It ends after 40 seconds: `LIMIT=120` allows more.
 
 | Tool | What |
 |---|---|
-| `tools/run.sh [--release]` | Builds, signs and starts the app. `PRINT=1` only prints the program's path |
+| `tools/run.sh [--release]` | Builds and starts the app, and signs it on a Mac. `PRINT=1` only prints the program's path |
 | `tools/careful.sh COMMAND` | Runs a heavy command only while there are 6 GB of free disk. Exits with 75 otherwise |
 | `tools/shot.sh` | Drives the app and takes screenshots |
-| `tools/measure.py --demo --check` | Launch time, page speed, memory and idle CPU of a release build. `--check` fails above the limits |
+| `tools/measure.py --demo --check` | Launch time, page speed, memory and idle CPU of a release build, on all three systems. `--check` fails above the limits, which were set on Macs. Only `--offline` needs macOS |
 | `tools/measure.py --large --check` | Scrolls very long pages of the demo and prints how long their frames took |
 | `tools/measure.py --rounds 100 --check` | Changes the page 1,000 times and compares the memory with 100 changes |
 | `tools/libraries.py` | Writes `assets/libraries.txt`, the list of libraries under Help, and fails on a license that doesn't go with the GPL. Run it after `Cargo.lock` changed: CI fails with `--check` if the list is old |
@@ -160,7 +161,7 @@ For the tools: `OXEL_POWER_SAVE=1` (or the file `/tmp/oxel-power-save`) makes `c
 CI and release packaging are split into two workflows on GitHub's standard runners, which are free for public repositories:
 
 - **`.github/workflows/ci.yml` (CI):**
-  - A push to `main` runs version/license checks, format, clippy and tests on Linux (with `mold` and `cargo-nextest`), workspace tests on macOS (with `cargo-nextest`), and library, binary and selected Git integration tests on Windows. A newer push cancels the earlier run. Changes to Markdown, `docs/` and `site/` alone don't count.
+  - A push to `main` runs version/license checks, format, clippy and tests on Linux (with `mold` and `cargo-nextest`), workspace tests on macOS (with `cargo-nextest`), and clippy and workspace tests on Windows (with `cargo-nextest`). A newer push cancels the earlier run. Changes to Markdown, `docs/` and `site/` alone don't count.
   - A pull request that is ready for review runs the Linux and Windows jobs. Changes to Markdown and `docs/` alone don't.
   - By hand (`workflow_dispatch`), with a choice of Mac, Linux and Windows. Manual runs use their own concurrency group so they never cancel a push to `main`, and the Mac job serializes against `main` (`CI-macos-latest`, `cancel-in-progress: false`) to avoid runner capacity timeouts.
   - Because `v*` tags don't trigger `ci.yml`, tagging a release never skips or cancels `main` CI, so the README CI badge always reflects `main`.
@@ -170,7 +171,7 @@ CI and release packaging are split into two workflows on GitHub's standard runne
 
 The Mac release jobs check the native `arm64` build for speed (`tools/measure.py`) in parallel with the Intel (`x86_64`) build, then combine both slices into a signed universal DMG. The Windows job uses Inno Setup 6 for a per-user x64 installer. Linux builds an amd64 Debian package and an x86_64 AppImage.
 The AppImage combines the same payload with a checksum-pinned runtime. It uses host libraries.
-Windows CI runs the graph, positions and stashes integration suites. Unix shell and permission fixtures remain excluded there.
+Windows CI runs the whole workspace. Only the lines or tests that need permissions, symlinks or file names Windows refuses are marked `#[cfg(unix)]`. Whole files are only when they put a shell script in the place of `git` or `gh` (`git`'s `commit_again.rs`, `gh`'s `gh.rs`, and `sync`'s `agents.rs`, `attachments.rs`, `gh.rs` and `live.rs`). A folder link on Windows is a junction, which needs no rights. Git for Windows ends lines with CRLF by default, so a test that compares whole files sets `core.autocrlf` to `false` in its repository, and takes real paths from `dunce::canonicalize`.
 
 Keep Git on PATH for the demo server, which creates local wiki repositories. For a Windows build on a
 non-Windows host, set `GPUI_SHADERS_DIR` to the folder containing the 16 `.cso` files from a Windows
@@ -181,6 +182,7 @@ debug build can pass its unit tests but fail to open the first window. Native Wi
 Each builder runs `python3 tools/smoke-package.py PATH_TO_EXECUTABLE` with a release build of
 `testkit` and port 4810 free. It starts the local demo, uses a disposable profile and waits up to 60 seconds
 for an inbox frame with a thread. It then kills the process and repeats with the same cache to check recovery.
+On Windows, `--installer PATH` then installs again as an update does, and waits for the installer to open Oxel.
 The test uses the mounted DMG, installed Windows and Debian programs, and the runtime-extracted AppImage.
 On Apple silicon with Rosetta, CI repeats both mounted launches with `--arch x86_64` to test the Intel slice.
 If Rosetta is unavailable, check the DMG on an Intel Mac before publishing.
@@ -193,7 +195,7 @@ during a write. Record platform, scaling, package checksum and failures. On Linu
 and a fresh process without one. On Windows check 125% and 150% scaling and Git for Windows.
 
 On Unix, fatal signals with default dispositions can leave a minimal local report containing the build,
-system and signal. Existing handlers, including stack overflow handlers, take precedence.
+system and signal. Existing handlers, including stack overflow handlers, take precedence. On Windows an unhandled exception leaves the same with its code.
 
 Use `0.1.0-dev.1` for development builds, `0.1.0-rc.1` for release candidates and `0.1.0` for stable releases.
 Increment the counter for each preview. Start at 1 when the target version or channel changes.
@@ -205,10 +207,11 @@ The tag job needs all three systems to pass. `tools/release-packages.sh` checks 
 marks a prerelease. With the secrets `APPLE_CERTIFICATE` (a Developer ID Application certificate as .p12, in base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_NOTARY_KEY` (.p8 in base64), `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER`, the Mac job signs and notarizes. Without them it signs ad hoc and warns. Run `tools/careful.sh sh tools/check-release.sh` to exercise the version and notes checks.
 
 **Signing without Apple.** `tools/make-signing-keys.sh FOLDER` makes a certificate of our own and the key for updates, once for all versions. With
-`--upload FOLDER` they become the secrets `OXEL_CERTIFICATE`, `OXEL_CERTIFICATE_PASSWORD` and `OXEL_UPDATE_KEY`. Gatekeeper doesn't know the certificate, but the
-Keychain takes every version signed with it for the same app. `tools/sign-sums.sh` signs `SHA256SUMS`, and `crates/sync/src/self_update.rs` installs only
-what that signature covers. Without the secrets a tag fails. Lose the keys, and installed copies can't update themselves any more.
-With a fake GitHub, `OXEL_UPDATE_KEY` is another public key (hex) to trust.
+`--upload FOLDER` they become the secrets `OXEL_CERTIFICATE`, `OXEL_CERTIFICATE_PASSWORD` and `OXEL_UPDATE_KEY`. Gatekeeper doesn't know the certificate, and
+without an Apple Team ID `login.keychain-db` still pins each item's Partition ID to the build's `cdhash`, so `crates/sync/src/self_update.rs` hands saved
+Keychain items to the verified new binary (`--adopt-keychain`) over a stdin pipe right before swapping. `tools/sign-sums.sh` signs `SHA256SUMS`, and
+`crates/sync/src/self_update.rs` installs only what that signature covers. Without the secrets a tag fails. Lose the keys, and installed copies can't update
+themselves any more. With a fake GitHub, `OXEL_UPDATE_KEY` is another public key (hex) to trust.
 
 `tools/release-mac.sh` does the Mac job's work on your own Mac, from the last commit and in a folder of its own. With `--draft` it also pushes the
 tag and makes the draft. It is a script because GitHub advises against runners of your own in public repositories.
@@ -237,3 +240,10 @@ For a manual check, open a thread in the demo, copy a distinctive word from a co
 Cmd-K. Try the same word on the issue list. Cached matches appear under **On this Mac** and work without
 a network connection. Try clearing that category in Settings on a disposable demo account. Search again
 and check that another account's results and any drafts are still there.
+
+The portable decoder tests build damaged MP4 and PDF samples in memory. Windows and Linux also run the player
+without a sound device, exercise a failing decoder, and wait for the download file to disappear when the player closes.
+
+The Git LFS integration test pushes to a disposable local bare repository and clones with smudging disabled.
+Run `tools/careful.sh cargo test -p git --test lfs -- --nocapture` to see a local skip if Git LFS is absent.
+CI requires Git LFS. The demo clone uses a pointer when the executable is missing and real content otherwise.

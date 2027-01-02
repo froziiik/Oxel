@@ -22,8 +22,8 @@ enum Backend {
 }
 static BACKEND: OnceLock<Backend> = OnceLock::new();
 
-fn about(account: Option<u64>) -> HashMap<&'static str, String> {
-    let mut about = HashMap::from([("service", SERVICE.to_string())]);
+fn about(service: &str, account: Option<u64>) -> HashMap<&'static str, String> {
+    let mut about = HashMap::from([("service", service.to_string())]);
     about.extend(account.map(|id| ("account", id.to_string())));
     about
 }
@@ -83,9 +83,22 @@ fn with<T>(
 impl Vault for SystemVault {
     fn load(&self, account: u64) -> Result<Option<Tokens>, VaultError> {
         let found = with(
-            async |keyring| match keyring.search_items(&about(Some(account))).await?.first() {
-                Some(item) => Ok(Some(item.secret().await?)),
-                None => Ok(None),
+            async |keyring| {
+                if let Some(item) = keyring.search_items(&about(SERVICE, Some(account))).await?.first() {
+                    return Ok(Some(item.secret().await?));
+                }
+                if let Some(item) = keyring.search_items(&about(LEGACY_SERVICE, Some(account))).await?.first() {
+                    let secret = item.secret().await?;
+                    if keyring
+                        .create_item("Oxel sign-in", &about(SERVICE, Some(account)), secret.as_bytes(), true)
+                        .await
+                        .is_ok()
+                    {
+                        let _ = keyring.delete(&about(LEGACY_SERVICE, Some(account))).await;
+                    }
+                    return Ok(Some(secret));
+                }
+                Ok(None)
             },
             |memory| Ok(memory.load(account)?.and_then(|t| serde_json::to_vec(&t).ok()).map(oo7::Secret::blob)),
         )?;
@@ -94,21 +107,35 @@ impl Vault for SystemVault {
     fn save(&self, account: u64, tokens: &Tokens) -> Result<(), VaultError> {
         let data = serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?;
         with(
-            async |keyring| keyring.create_item("Oxel sign-in", &about(Some(account)), data, true).await,
+            async |keyring| {
+                keyring.create_item("Oxel sign-in", &about(SERVICE, Some(account)), data, true).await?;
+                let _ = keyring.delete(&about(LEGACY_SERVICE, Some(account))).await;
+                Ok(())
+            },
             |memory| memory.save(account, tokens),
         )
     }
     fn delete(&self, account: u64) -> Result<(), VaultError> {
-        with(async |keyring| keyring.delete(&about(Some(account))).await, |memory| memory.delete(account))
+        with(
+            async |keyring| {
+                keyring.delete(&about(SERVICE, Some(account))).await?;
+                keyring.delete(&about(LEGACY_SERVICE, Some(account))).await
+            },
+            |memory| memory.delete(account),
+        )
     }
     fn accounts(&self) -> Result<Vec<u64>, VaultError> {
         with(
             async |keyring| {
                 let mut found = vec![];
-                for item in keyring.search_items(&about(None)).await? {
-                    let id = item.attributes().await?.get("account").and_then(|id| id.parse::<u64>().ok());
-                    found.extend(id);
+                for service in [SERVICE, LEGACY_SERVICE] {
+                    for item in keyring.search_items(&about(service, None)).await? {
+                        let id = item.attributes().await?.get("account").and_then(|id| id.parse::<u64>().ok());
+                        found.extend(id);
+                    }
                 }
+                found.sort_unstable();
+                found.dedup();
                 Ok(found)
             },
             |memory| memory.accounts(),
@@ -116,6 +143,9 @@ impl Vault for SystemVault {
     }
     fn forgets(&self) -> bool {
         BACKEND.get() == Some(&Backend::Session)
+    }
+    fn is_system(&self) -> bool {
+        !self.forgets()
     }
 }
 

@@ -39,7 +39,7 @@ PATH=${PATH#*:} exec git "$@"
 #[test]
 fn only_a_plain_commit_is_tried_once_more() {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     let (front, work) = (root.join("front"), root.join("work"));
     fs::create_dir_all(&front).unwrap();
     fs::create_dir_all(&work).unwrap();

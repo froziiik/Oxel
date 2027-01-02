@@ -19,6 +19,7 @@ pub const EDITOR_PRESETS: &[(&str, &str)] = &[
     ("VS Code", "code -g {file}:{line}"),
     ("Cursor", "cursor -g {file}:{line}"),
     ("Sublime Text", "subl {file}:{line}"),
+    #[cfg(target_os = "macos")]
     ("Xcode", "xed -l {line} {file}"),
 ];
 
@@ -42,8 +43,23 @@ pub fn scan_roots(configured: &[String]) -> Vec<PathBuf> {
     let Some(home) = home else {
         return Vec::new();
     };
-    const CANDIDATES: &[&str] =
-        &["Code", "code", "Developer", "Projects", "projects", "src", "dev", "git", "repos", "work"];
+    // The last two are where Visual Studio and GitHub Desktop put clones on Windows, which asks nobody for permission.
+    const CANDIDATES: &[&str] = &[
+        "Code",
+        "code",
+        "Developer",
+        "Projects",
+        "projects",
+        "src",
+        "dev",
+        "git",
+        "repos",
+        "work",
+        #[cfg(windows)]
+        "source\\repos",
+        #[cfg(windows)]
+        "Documents\\GitHub",
+    ];
     let mut seen = std::collections::HashSet::new();
     let mut roots = Vec::new();
     for name in CANDIDATES {
@@ -60,7 +76,7 @@ pub fn scan_roots(configured: &[String]) -> Vec<PathBuf> {
 }
 
 pub fn expand_tilde(raw: &str, home: Option<&Path>) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~/")
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\").filter(|_| cfg!(windows)))
         && let Some(home) = home
     {
         return home.join(rest);
@@ -197,26 +213,27 @@ pub fn build_editor_command(template: &str, file: &Path, line: Option<usize>) ->
     Some((program.clone(), args))
 }
 
+/// Without a folder it's looked for in `PATH`, and where Homebrew has it, which an app from the Dock isn't told.
 fn resolve_program(program: &str) -> PathBuf {
     let p = Path::new(program);
     if p.components().count() > 1 {
         return p.to_path_buf();
     }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(program);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
-        let candidate = Path::new(extra).join(program);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    p.to_path_buf()
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let extra = if cfg!(windows) { &[][..] } else { &["/opt/homebrew/bin", "/usr/local/bin"] };
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).chain(extra.iter().map(PathBuf::from)).collect();
+    program_in(&dirs, program, cfg!(windows)).unwrap_or_else(|| p.to_path_buf())
+}
+
+/// On Windows the ending says what can run. VS Code has a `code` for other shells beside its `code.cmd`.
+fn program_in(dirs: &[PathBuf], program: &str, windows: bool) -> Option<PathBuf> {
+    let endings: &[&str] = match Path::new(program).extension() {
+        None if windows => &[".exe", ".cmd", ".bat", ".com"],
+        _ => &[""],
+    };
+    dirs.iter()
+        .flat_map(|dir| endings.iter().map(move |ending| dir.join(format!("{program}{ending}"))))
+        .find(|p| p.is_file())
 }
 
 /// Starts a program without waiting for it.
@@ -236,8 +253,17 @@ pub fn open_in_editor(editor: &str, target: &Path, line: Option<usize>) -> Resul
     let Some((program, args)) = build_editor_command(editor, target, line) else {
         return Err("Editor command is empty.".into());
     };
-    let resolved = resolve_program(&program);
-    start(Command::new(&resolved).args(&args)).map_err(|e| format!("Could not start editor \"{program}\": {e}"))
+    let mut command = Command::new(resolve_program(&program));
+    command.args(&args);
+    // A script such as `code.cmd` would show a console until the editor is there. An editor in a console needs it.
+    #[cfg(windows)]
+    if Path::new(command.get_program())
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+    {
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+    }
+    start(&mut command).map_err(|e| format!("Could not start editor \"{program}\": {e}"))
 }
 
 fn open_folder(folder: &Path) -> Command {
@@ -278,6 +304,7 @@ fn open_text(file: &Path) -> Command {
 pub fn describe_git_error(err: &GitError) -> (String, Option<String>) {
     match err {
         GitError::NoGit => ("Git is not installed or could not be found in PATH.".into(), None),
+        GitError::NoGitLfs => ("Git LFS (git-lfs) is not installed or could not be found in PATH.".into(), None),
         GitError::NotFound(detail) => ("Repository or file could not be found.".into(), Some(detail.clone())),
         GitError::Conflict(detail) => (
             "Git stopped because of conflicts. Resolve the conflicted files, then continue or abort.".into(),
@@ -330,7 +357,11 @@ pub fn display_path(path: &Path) -> String {
     if let Some(home) = std::env::home_dir()
         && let Ok(rest) = path.strip_prefix(&home)
     {
-        return if rest.as_os_str().is_empty() { "~".into() } else { format!("~/{}", rest.display()) };
+        return if rest.as_os_str().is_empty() {
+            "~".into()
+        } else {
+            format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display())
+        };
     }
     path.display().to_string()
 }
@@ -362,6 +393,23 @@ mod tests {
         } else {
             assert_eq!(split_command("my\\ editor  -l   {line} {file}"), vec!["my editor", "-l", "{line}", "{file}"]);
         }
+    }
+
+    #[test]
+    fn windows_starts_the_script_with_an_ending_that_it_can_run() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["code", "code.cmd", "zed.exe"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let dirs = [PathBuf::from("nowhere"), dir.path().to_path_buf()];
+        let found = |program: &str, windows| {
+            program_in(&dirs, program, windows).map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        };
+        assert_eq!(found("code", true).as_deref(), Some("code.cmd"));
+        assert_eq!(found("code", false).as_deref(), Some("code"));
+        assert_eq!(found("zed", true).as_deref(), Some("zed.exe"));
+        assert_eq!(found("code.cmd", true).as_deref(), Some("code.cmd"));
+        assert_eq!(found("subl", true), None);
     }
 
     #[test]

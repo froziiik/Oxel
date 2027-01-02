@@ -7,7 +7,10 @@
 use std::{
     fs::{File, OpenOptions},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use crate::{
@@ -41,6 +44,7 @@ pub struct Session {
     auth: AuthClient,
     vault: Arc<dyn Vault>,
     lock_file: PathBuf,
+    handed_off: Arc<AtomicBool>,
     held: Mutex<Option<Tokens>>,
 }
 
@@ -48,7 +52,12 @@ impl Session {
     /// `lock_dir` must be the same folder for every copy of the app.
     pub fn new(account: u64, auth: AuthClient, vault: Arc<dyn Vault>, lock_dir: PathBuf) -> Self {
         let lock_file = lock_dir.join(format!("{account}.lock"));
-        Self { account, auth, vault, lock_file, held: Mutex::new(None) }
+        Self { account, auth, vault, lock_file, held: Mutex::new(None), handed_off: Default::default() }
+    }
+
+    pub fn with_handoff(mut self, handed_off: Arc<AtomicBool>) -> Self {
+        self.handed_off = handed_off;
+        self
     }
 
     /// A token that is good for at least a few minutes.
@@ -101,6 +110,10 @@ impl Session {
 
     fn renew(&self, old: &str) -> Result<Tokens, SessionError> {
         let _guard = self.lock()?;
+        // Check after locking so a renewal queued behind the helper cannot reclaim the item.
+        if self.handed_off.load(Ordering::Acquire) {
+            return Err(SessionError::Lock(std::io::Error::other("restart in progress")));
+        }
         let saved = self.vault.load(self.account)?.ok_or(SessionError::SignedOut)?;
         if saved.access != old && saved.expires_at.is_none_or(|t| t > now() + EARLY) {
             return Ok(saved);
@@ -123,4 +136,20 @@ impl Session {
         file.lock()?;
         Ok(file)
     }
+}
+
+#[test]
+fn the_old_process_cannot_renew_after_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(AtomicBool::new(true));
+    let session = Session::new(
+        1,
+        AuthClient::new("http://127.0.0.1:1"),
+        Arc::new(crate::vault::MemoryVault::default()),
+        dir.path().into(),
+    )
+    .with_handoff(gate.clone());
+    assert!(session.renew_if_still("old").unwrap_err().is_temporary());
+    gate.store(false, Ordering::Release);
+    assert!(matches!(session.renew_if_still("old"), Err(SessionError::SignedOut)));
 }

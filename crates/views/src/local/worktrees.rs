@@ -314,9 +314,7 @@ impl LocalPage {
         let p = cx.palette();
         let busy = self.busy.is_some();
         // Git names folders without links in them, and the page may have been opened through one.
-        let here = self.repo.as_deref().is_some_and(|repo| {
-            repo.path() == tree.path || repo.path().canonicalize().is_ok_and(|path| path == tree.path)
-        });
+        let here = self.repo.as_deref().is_some_and(|repo| git::same_folder(repo.path(), &tree.path));
         let missing = tree.prunable.is_some();
         let short = tree.oid.as_deref().map(|oid| oid[..oid.len().min(7)].to_owned()).unwrap_or_default();
         let facts = self.tree_facts.iter().find(|f| f.path == tree.path);

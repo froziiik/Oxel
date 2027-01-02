@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       windows:
-        description: Windows (library, binary and git tests)
+        description: Windows (clippy, workspace tests)
         type: boolean
         default: false
 
@@ -75,6 +75,7 @@ jobs:
             cmake \
             pkg-config \
             clang \
+            git-lfs \
             mold
 
       - uses: dtolnay/rust-toolchain@stable
@@ -102,6 +103,9 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Check Git LFS
+        run: git lfs version
 
       - name: Test
         run: cargo nextest run --workspace --locked --no-fail-fast
@@ -134,6 +138,9 @@ jobs:
           cache-on-failure: "true"
           key: ci-macos-latest
 
+      - name: Check Git LFS
+        run: git lfs version
+
       - name: Test
         run: cargo nextest run --workspace --locked --no-fail-fast
 
@@ -143,13 +150,18 @@ jobs:
         || inputs.windows
         || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    # Without a cache, building, testing and saving a new one take a little over an hour.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: taiki-e/install-action@nextest
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -159,9 +171,11 @@ jobs:
           cache-on-failure: "true"
           key: ci-windows
 
-      # Only run portable integration suites here.
-      - name: Build and test
-        run: cargo test --workspace --lib --bins --locked
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Git history, reflog and stash integration
-        run: cargo test --locked -p git --test graph --test positions --test stashes
+      - name: Check Git LFS
+        run: git lfs version
+
+      - name: Test
+        run: cargo nextest run --workspace --locked --no-fail-fast

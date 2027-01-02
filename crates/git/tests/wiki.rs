@@ -1,6 +1,7 @@
 //! Integration tests for `git::Wiki` against `FakeGitHub`'s smart HTTP wiki server.
 
 use std::path::Path;
+use std::process::Command;
 
 use git::{Author, GitError, Login, Wiki};
 use testkit::FakeGitHub;
@@ -98,6 +99,54 @@ fn files_with_folders_non_ascii_colon_and_case_variants() {
     assert_ne!(upper, lower);
     assert_eq!(wiki.read(&upper).unwrap(), b"upper\n");
     assert_eq!(wiki.read(&lower).unwrap(), b"lower\n");
+
+    let author = Author { name: "Mona Dev".into(), email: "mona@acme.example".into() };
+    let edited = wiki.commit(&head, &[("a:b.md".into(), Some(b"edited\n".to_vec()))], "Edit", &author).unwrap();
+    assert_eq!(wiki.read(&wiki.blob_of(&edited, "a:b.md").unwrap().unwrap()).unwrap(), b"edited\n");
+    assert_eq!(wiki.files(&edited).unwrap().len(), 5);
+    assert_eq!(wiki.log(&edited, Some("a:b.md"), 10).unwrap().len(), 2);
+    assert!(wiki.diff(Some(&head), &edited, Some("a:b.md")).unwrap().contains("+edited"));
+    // A name is no pattern.
+    assert!(wiki.log(&edited, Some("a*.md"), 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_commit_makes_and_drops_folders_and_leaves_the_others() {
+    let gh = FakeGitHub::start();
+    let files: [(&str, &[u8]); 4] = [
+        ("Home.md", b"home\n"),
+        ("guides/deep/One.md", b"one\n"),
+        ("guides/Two.md", b"two\n"),
+        ("other/Three.md", b"3\n"),
+    ];
+    let head = gh.wikis().add("acme/folders", &files);
+    let tmp = tempfile::tempdir().unwrap();
+    let wiki = Wiki::new(tmp.path().join("folders.wiki"), format!("{}/acme/folders.wiki.git", gh.url()), None);
+    wiki.fetch().unwrap();
+
+    let author = Author { name: "Mona Dev".into(), email: "mona@acme.example".into() };
+    let new = |path: &str| (path.to_string(), Some(b"new\n".to_vec()));
+    let gone = |path: &str| (path.to_string(), None);
+    let changes = [
+        gone("guides/deep/One.md"),
+        new("new/very/Four.md"),
+        new("guides/Five.md"),
+        new("Home.md/Six.md"),
+        gone("no/such.md"),
+        gone("other"),
+    ];
+    let made = wiki.commit(&head, &changes, "Move things", &author).unwrap();
+    let paths: Vec<String> = wiki.files(&made).unwrap().into_iter().map(|f| f.path).collect();
+    assert_eq!(paths, ["Home.md/Six.md", "guides/Five.md", "guides/Two.md", "new/very/Four.md", "other/Three.md"]);
+    assert_eq!(wiki.read(&wiki.blob_of(&made, "guides/Two.md").unwrap().unwrap()).unwrap(), b"two\n");
+    // Sorted and whole, as git wants its folders.
+    let dir = tmp.path().join("folders.wiki");
+    let checked = Command::new("git").arg("--git-dir").arg(dir).args(["fsck", "--strict", &made]).output().unwrap();
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+
+    let empty = wiki.commit(&head, &files.map(|(path, _)| gone(path)), "Drop all", &author).unwrap();
+    assert!(wiki.files(&empty).unwrap().is_empty());
+    assert!(wiki.commit(&head, &[new(".git/config")], "No", &author).is_err());
 }
 
 #[test]

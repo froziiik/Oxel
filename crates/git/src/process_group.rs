@@ -75,6 +75,10 @@ mod windows {
             // SAFETY: both handles remain live through the call.
             if unsafe { AssignProcessToJobObject(raw, child.as_raw_handle()) } == 0 {
                 let error = std::io::Error::last_os_error();
+                // One that ended already can't be in a job, and leaves nothing to stop.
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return Ok((child, group));
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(error);

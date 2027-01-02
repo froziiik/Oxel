@@ -1,9 +1,9 @@
 //! Clones that hold a part, settings of one clone, and what goes to the Trash. On repositories made for each test.
-#![cfg(unix)]
 
 use git::{CloneOptions, HookState, Ignore, IgnoreFor, OnlyHere, PullWay, Repo};
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,7 +31,7 @@ fn write(dir: &Path, file: &str, text: &str) {
 /// `server.git` with three commits on `main` and a branch `feature`, and `work`, a clone of it.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "--bare", "-b", "main", "server.git"]);
     // As on GitHub: without these a clone gets everything after all.
     git(&root.join("server.git"), &["config", "uploadpack.allowFilter", "true"]);
@@ -65,7 +65,8 @@ impl World {
 
     fn clone(&self, name: &str, options: CloneOptions) -> Repo {
         // git leaves nothing out when it copies from a plain path.
-        let url = format!("file://{}", self.root.join("server.git").display());
+        let path = self.root.join("server.git").display().to_string().replace('\\', "/");
+        let url = format!("file:///{}", path.trim_start_matches('/'));
         Repo::clone_with(&url, self.root.join(name), &options, &mut |_| {}).unwrap()
     }
 
@@ -203,6 +204,19 @@ fn a_hook_runs_only_after_it_was_switched_on() {
     assert!(repo.new_hook("../../evil").is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_clone_behind_a_link_gets_its_first_hook() {
+    let w = world();
+    fs::remove_dir_all(w.work().join(".git/hooks")).unwrap();
+    let link = w.root.join("link");
+    std::os::unix::fs::symlink(w.work(), &link).unwrap();
+    git(&link, &["config", "core.hooksPath", link.join(".git/hooks").to_str().unwrap()]);
+    let repo = w.repo();
+    assert!(!repo.hooks().unwrap().shared);
+    repo.new_hook("pre-commit").unwrap();
+}
+
 #[test]
 fn hooks_of_several_repositories_are_only_shown() {
     let (w, repo) = world_repo();
@@ -212,9 +226,11 @@ fn hooks_of_several_repositories_are_only_shown() {
     assert!(repo.hooks().unwrap().shared);
     assert!(repo.switch_hook_on("pre-push", b"#!/bin/sh\n").is_err());
     assert!(repo.new_hook("pre-commit").is_err());
+    #[cfg(unix)]
     assert_eq!(fs::metadata(shared.join("pre-push")).unwrap().permissions().mode() & 0o111, 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_linked_hook_is_left_alone() {
     let (w, repo) = world_repo();
@@ -229,11 +245,13 @@ fn a_linked_hook_is_left_alone() {
 #[test]
 fn ignoring_a_file_an_ending_and_a_folder() {
     let (_w, repo) = world_repo();
+    // Windows has no such last two.
     let odd = ["build/a [1].log", "notes/#draft!.txt", "end ", "star*.md"];
+    let odd = if cfg!(windows) { &odd[..2] } else { &odd[..] };
     let plain = ["starfish.md", "deep/x.log", "deep/keep.txt"];
     odd.iter().chain(&plain).for_each(|file| write(repo.path(), file, "x"));
     let left = || repo.untracked().unwrap().into_iter().map(|f| f.path).collect::<Vec<_>>();
-    for file in odd {
+    for &file in odd {
         repo.ignore(&Ignore::File(file.into()), IgnoreFor::Me).unwrap();
         assert!(!left().contains(&file.to_string()), "{file}");
     }
@@ -337,7 +355,9 @@ fn a_folder_becomes_a_repository() {
     assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "mine\n");
     let here = repo.only_here().unwrap();
     assert_eq!((here.files, here.branches), (vec!["a.txt".into()], vec![]));
-    for taken in [folder, w.work().join("docs"), PathBuf::from("/")] {
+    // The disk that the home folder is on. Windows may run this on another one.
+    let disk = std::env::home_dir().unwrap().ancestors().last().unwrap().to_path_buf();
+    for taken in [folder, w.work().join("docs"), disk] {
         assert!(Repo::init_on(&taken, "main").is_err(), "{}", taken.display());
     }
     assert!(!w.work().join("docs/.git").exists());

@@ -255,7 +255,7 @@ pub fn folder_size(folder: &Path) -> u64 {
 }
 
 /// Git names folders without links in them, such as `/private/var` for `/var`.
-fn same_folder(a: &Path, b: &Path) -> bool {
+pub fn same_folder(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 

@@ -74,11 +74,54 @@ pub(crate) fn quiet(program: impl AsRef<OsStr>) -> Command {
 pub(crate) fn base_command(cwd: &Path, read_only: bool) -> Command {
     let mut cmd = quiet("git");
     cmd.current_dir(cwd).env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true").env("LC_ALL", "C");
+    if let Some(path) = extra_path() {
+        cmd.env("PATH", path);
+    }
     crate::signing::never_ask(&mut cmd);
     if read_only {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
     cmd
+}
+
+/// An app from the Dock isn't told of these.
+#[cfg(unix)]
+fn more_places() -> Vec<std::path::PathBuf> {
+    let mut places = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    places.extend(std::env::home_dir().map(|home| home.join(".local/bin")));
+    places
+}
+
+/// Windows tells only new programs of a Git or Git LFS that was installed while Oxel runs.
+#[cfg(windows)]
+fn more_places() -> Vec<std::path::PathBuf> {
+    let known = [
+        ("ProgramFiles", r"Git\cmd"),
+        ("ProgramFiles", "Git LFS"),
+        ("LOCALAPPDATA", r"Programs\Git\cmd"),
+        ("LOCALAPPDATA", r"Microsoft\WinGet\Links"),
+        ("USERPROFILE", r"scoop\shims"),
+    ];
+    let folder = |(name, inner)| {
+        let base = std::env::var_os(name).map(std::path::PathBuf::from).filter(|dir| dir.is_absolute())?;
+        Some(base.join(inner)).filter(|dir| dir.is_dir())
+    };
+    known.into_iter().filter_map(folder).collect()
+}
+
+/// `PATH` with the places that this process may not have been told of. `None` if they are all in it.
+fn extra_path() -> Option<OsString> {
+    let mut dirs: Vec<std::path::PathBuf> =
+        std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let extras = more_places();
+    let mut changed = false;
+    for extra in extras {
+        if !dirs.iter().any(|d| d == &extra) {
+            dirs.push(extra);
+            changed = true;
+        }
+    }
+    if changed { std::env::join_paths(dirs).ok() } else { None }
 }
 
 impl Repo {
@@ -184,10 +227,27 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_git_progress_env(cwd, args, &[], progress)
+}
+
+pub(crate) fn run_git_progress_env<I, S>(
+    cwd: &Path,
+    args: I,
+    extra_env: &[(&str, OsString)],
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let arg_list: Vec<OsString> = args.into_iter().map(|s| s.as_ref().to_os_string()).collect();
     let what = describe_args(&arg_list);
     let mut cmd = base_command(cwd, false);
-    cmd.args(&arg_list).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(&arg_list);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd.spawn().map_err(map_spawn_error)?;
     let stdout_pipe = child.stdout.take();
@@ -309,10 +369,17 @@ fn describe_args(args: &[OsString]) -> String {
 
 pub(crate) fn classify_error(what: String, stderr: &str, stdout: &str) -> GitError {
     let combined = if stderr.is_empty() { stdout } else { stderr };
+    let lower = combined.to_lowercase();
+    if lower.contains("'lfs' is not a git command")
+        || lower.contains("git-lfs: command not found")
+        || lower.contains("git-lfs was not found")
+        || lower.contains("git-lfs: not found")
+    {
+        return GitError::NoGitLfs;
+    }
     if let Some(why) = crate::signing::signing_problem(combined) {
         return GitError::Signing { why: why.into(), said: combined.to_owned() };
     }
-    let lower = combined.to_lowercase();
     if lower.contains("authentication failed")
         || lower.contains("could not read username")
         || lower.contains("permission denied (publickey)")

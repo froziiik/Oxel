@@ -124,22 +124,26 @@ impl LocalPage {
                 });
             })
         };
+        let track_lfs = |menu: PopupMenu| {
+            menu.item(item("Track with Git LFS", |this, path, _, cx| this.track_file_with_lfs(path, cx)))
+        };
         match kind {
-            Kind::Untracked => menu.item(item("Track without staging", |this, path, _, cx| {
+            Kind::Untracked => track_lfs(menu.item(item("Track without staging", |this, path, _, cx| {
                 this.run_mutation(BusyOp::Stage, false, move |repo| repo.intend_to_add(&[&path]), cx)
-            })),
-            Kind::Added if !staged => menu.item(item("Stop tracking", |this, path, _, cx| {
+            }))),
+            Kind::Added if !staged => track_lfs(menu.item(item("Stop tracking", |this, path, _, cx| {
                 this.run_mutation(BusyOp::Stage, false, move |repo| repo.unstage(&[&path]), cx)
-            })),
+            }))),
             Kind::Modified if !staged && !partly_staged => {
-                menu.item(item("Assume unchanged…", |_, path, window, cx| ask_assume(path, window, cx)))
+                track_lfs(menu.item(item("Assume unchanged…", |_, path, window, cx| ask_assume(path, window, cx))))
             }
+            Kind::Modified if !staged => track_lfs(menu),
             _ => menu,
         }
     }
 
-    pub(super) fn has_items(kind: Kind, staged: bool, partly_staged: bool) -> bool {
-        !staged && (matches!(kind, Kind::Untracked | Kind::Added) || kind == Kind::Modified && !partly_staged)
+    pub(super) fn has_items(kind: Kind, staged: bool, _partly_staged: bool) -> bool {
+        !staged && matches!(kind, Kind::Untracked | Kind::Added | Kind::Modified)
     }
 
     pub(super) fn diff_menu(

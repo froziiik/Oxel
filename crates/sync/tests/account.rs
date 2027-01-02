@@ -239,11 +239,10 @@ fn blocks_put_delete_and_refusal() {
 fn missing_one_scope_still_allows_other_sections_to_work() {
     // Grant SSH, signing, and GPG scopes, but omit `user`.
     let world = World::demo_with_scopes("repo,admin:public_key,admin:ssh_signing_key,admin:gpg_key");
-    until("scopes loaded", || world.engine.has_scope(1, SCOPE_USER).is_some());
-    assert_eq!(world.engine.has_scope(1, SCOPE_USER), Some(false));
-    assert_eq!(world.engine.has_scope(1, SCOPE_SSH), Some(true));
-    assert_eq!(world.engine.has_scope(1, SCOPE_SIGNING), Some(true));
-    assert_eq!(world.engine.has_scope(1, SCOPE_GPG), Some(true));
+    // `has_scope` is `None` for a moment whenever a request holds the session, so wait for each answer.
+    for (scope, allowed) in [(SCOPE_USER, false), (SCOPE_SSH, true), (SCOPE_SIGNING, true), (SCOPE_GPG, true)] {
+        until(scope, || world.engine.has_scope(1, scope) == Some(allowed));
+    }
 
     world.fetch(account::ssh_keys());
     let ssh: Vec<SshKey> = world.list(account::ssh_keys());

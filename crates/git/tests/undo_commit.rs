@@ -25,7 +25,12 @@ impl World {
         let work = dir.path().join("work");
         fs::create_dir(&work).unwrap();
         git(&work, &["init", "-q", "-b", "main"]);
-        for (key, value) in [("user.name", "Mona"), ("user.email", "mona@example.com"), ("commit.gpgsign", "false")] {
+        for (key, value) in [
+            ("user.name", "Mona"),
+            ("user.email", "mona@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
             git(&work, &["config", key, value]);
         }
         let repo = Repo::open(&work).unwrap();

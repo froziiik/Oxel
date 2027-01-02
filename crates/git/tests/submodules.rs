@@ -43,7 +43,7 @@ fn world() -> (World, [String; 3]) {
     // SAFETY: every test comes through here before it starts a program or reads the environment.
     ALLOW.call_once(|| unsafe { std::env::set_var("GIT_ALLOW_PROTOCOL", "file") });
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     for name in ["lib", "app"] {
         fs::create_dir(root.join(name)).unwrap();
         git(&root.join(name), &["init", "-qb", "main"]);
@@ -87,7 +87,7 @@ fn it_is_fetched_only_when_asked_and_follows_its_pointer() {
     let sub = only(&w);
     assert_eq!((&*sub.name, &*sub.path, &sub.wanted), ("deps/lib", "deps/lib", &two));
     assert_eq!((sub.present.clone(), sub.committed.as_ref()), (None, Some(&two)));
-    assert_eq!(sub.address, w.root.join("lib").display().to_string());
+    assert_eq!(Path::new(&sub.address), w.root.join("lib"));
     assert!(!sub.elsewhere && sub.is_behind());
     assert!(!w.work.join(".git/modules").exists());
 

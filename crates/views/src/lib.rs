@@ -97,7 +97,7 @@ pub use agents::{
     AgentsPage, AutomationPage, AutomationsPage, NewAutomationPage, NewSpacePage, SpacePage, SpacesPage, TaskPage,
 };
 pub use bits::link_menu;
-pub use cards::cards;
+pub use cards::{cards, pointed_route};
 pub use code::{
     ActivityPage, BlamePage, BranchesPage, CodePage, CodeSearchPage, CommitPage, CommitsPage, ComparePage,
     DeploymentsPage, NamedSymbol, PeoplePage, TagsPage, best_symbols, symbols_in_clone, symbols_in_file,

@@ -67,6 +67,7 @@ use std::thread;
 use std::time::Duration;
 
 pub struct DemoState {
+    update: Option<String>,
     queue: Vec<(u64, bool)>,
     /// Reviews that aren't submitted yet, by their pull request.
     pub(crate) pending: HashMap<(String, u64), Value>,
@@ -732,10 +733,10 @@ fn handle_request(
         ("POST", ["repos", owner, name, "pulls", "comments", cid, "reactions"]) => {
             post_comment_reaction(&mut st, &format!("{owner}/{name}"), cid.parse().ok()?, true, &user, &rec.body)
         }
-        // To see how an update is offered.
-        ("GET", ["repos", "froziiik", "Oxel", "releases", "latest"]) => {
-            std::env::var("OXEL_DEMO_UPDATE").ok().map(|version| {
-                (200, json!({"id": 1, "tag_name": version, "name": version, "created_at": data::now_iso()}))
+        ("GET", ["repos", "froziiik", "Oxel", "releases", tail @ ..]) if tail.is_empty() || tail == ["latest"] => {
+            st.update.as_deref().map(|version| {
+                let release = json!({"id":1,"tag_name":version,"name":version,"created_at":data::now_iso()});
+                (200, if tail.is_empty() { json!([release]) } else { release })
             })
         }
         ("PUT", ["repos", "acme", "rocket", "contents", rest @ ..]) => {
@@ -2461,6 +2462,25 @@ mod tests {
         let gql_val: Value = serde_json::from_str(&gql.body_mut().read_to_string().unwrap()).unwrap();
         assert_eq!(gql_val["data"]["r0"]["item"]["__typename"], "PullRequest");
         assert_eq!(gql_val["data"]["r0"]["item"]["state"], "OPEN");
+    }
+
+    #[test]
+    fn update_checks_get_a_list_including_the_demo_preview() {
+        let request = Recorded {
+            method: "GET".into(),
+            path: "/repos/froziiik/Oxel/releases?per_page=20".into(),
+            authorization: Some("Bearer demo-1".into()),
+            if_none_match: None,
+            accept: None,
+            body: String::new(),
+            status: 0,
+        };
+        let mut state = data::build_state();
+        state.update = Some("v9.0.0".into());
+        let (status, items) =
+            handle_request(&Mutex::new(state), &Mutex::new(activity::build_activity()), &request).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(items[0]["tag_name"], "v9.0.0");
     }
 
     #[test]

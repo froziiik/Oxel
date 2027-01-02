@@ -35,9 +35,25 @@ pub const ATTACH: Version = Version(2, 99, 0);
 /// The first version that hands work to Copilot.
 pub const AGENTS: Version = Version(2, 80, 0);
 
+/// What to do without it, or with an old one.
+const INSTALL: &str = if cfg!(target_os = "macos") {
+    "Run `brew install gh`"
+} else if cfg!(windows) {
+    "Run `winget install GitHub.cli`"
+} else {
+    "Install it with your package manager"
+};
+pub const UPGRADE: &str = if cfg!(target_os = "macos") {
+    "Run `brew upgrade gh`"
+} else if cfg!(windows) {
+    "Run `winget upgrade GitHub.cli`"
+} else {
+    "Update it with your package manager"
+};
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GhError {
-    #[error("gh isn't installed. Run `brew install gh`")]
+    #[error("gh isn't installed. {INSTALL}")]
     Missing,
     #[error("there is no gh at {}", .0.display())]
     NotThere(PathBuf),
@@ -45,7 +61,7 @@ pub enum GhError {
     Off,
     #[error("gh isn't signed in as {0}. Run `gh auth login`")]
     NotSignedIn(String),
-    #[error("this needs gh {needs}, and yours is {has}. Run `brew upgrade gh`")]
+    #[error("this needs gh {needs}, and yours is {has}. {UPGRADE}")]
     TooOld { has: Version, needs: Version },
     #[error("your gh login lacks the permission {0}. Run `gh auth refresh -s {0}`")]
     NeedsScope(String),
@@ -101,13 +117,14 @@ pub struct Gh {
 
 impl Gh {
     /// Looks where Homebrew and others put it. An app that was started from the Dock has a short
-    /// `PATH`, so that comes last. `path` is the user's own choice and may be empty.
+    /// `PATH`, so that comes last, except on Windows. `path` is the user's own choice and may be empty.
     pub fn find(path: &str, read_only: bool) -> Result<Self, GhError> {
         let home = std::env::home_dir().unwrap_or_default();
         let path = match path.trim() {
             "" => places(&home).into_iter().find(|p| is_program(p)).ok_or(GhError::Missing)?,
             path => {
-                let path = path.strip_prefix("~/").map_or_else(|| PathBuf::from(path), |rest| home.join(rest));
+                let inside = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)));
+                let path = inside.map_or_else(|| PathBuf::from(path), |rest| home.join(rest));
                 if is_program(&path) { path } else { return Err(GhError::NotThere(path)) }
             }
         };
@@ -246,12 +263,31 @@ fn collect(running: Running, patience: Duration, go_on: &dyn Fn() -> bool) -> Re
     Ok(Output { stdout, ..end })
 }
 
+#[cfg(not(windows))]
 fn places(home: &Path) -> Vec<PathBuf> {
     let mut places: Vec<PathBuf> =
         vec!["/opt/homebrew/bin/gh".into(), "/usr/local/bin/gh".into(), home.join(".local/bin/gh")];
-    let name = if cfg!(windows) { "gh.exe" } else { "gh" };
-    places.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|dir| dir.join(name)));
+    places.extend(in_path("gh"));
+    places.push("/home/linuxbrew/.linuxbrew/bin/gh".into());
     places
+}
+
+/// `PATH` first. The others are for a `gh` that was installed while Oxel runs: Windows only tells new programs.
+#[cfg(windows)]
+fn places(home: &Path) -> Vec<PathBuf> {
+    let known = |name: &str, inner: &str| {
+        std::env::var_os(name).map(PathBuf::from).filter(|dir| dir.is_absolute()).map(|dir| dir.join(inner))
+    };
+    let mut places: Vec<PathBuf> = in_path("gh.exe").filter(|path| path.is_absolute()).collect();
+    places.extend(known("ProgramFiles", r"GitHub CLI\gh.exe"));
+    places.extend(known("LOCALAPPDATA", r"Microsoft\WinGet\Links\gh.exe"));
+    places.push(home.join(r"scoop\shims\gh.exe"));
+    places
+}
+
+fn in_path(name: &'static str) -> impl Iterator<Item = PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).map(|dir| dir.join(name)).collect::<Vec<_>>().into_iter()
 }
 
 fn is_program(path: &Path) -> bool {
@@ -279,7 +315,7 @@ mod tests {
     #[test]
     fn errors_name_the_command_that_helps() {
         let old = GhError::TooOld { has: Version(2, 40, 0), needs: JSON_STATUS };
-        assert_eq!(old.to_string(), "this needs gh 2.81.0, and yours is 2.40.0. Run `brew upgrade gh`");
+        assert_eq!(old.to_string(), format!("this needs gh 2.81.0, and yours is 2.40.0. {UPGRADE}"));
         assert!(GhError::NeedsScope("gist".into()).to_string().ends_with("Run `gh auth refresh -s gist`"));
     }
 }

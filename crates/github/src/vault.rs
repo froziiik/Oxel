@@ -4,7 +4,9 @@ use std::{collections::HashMap, sync::Mutex};
 
 use crate::auth::Tokens;
 
-pub const SERVICE: &str = "dev.oxel.Oxel";
+pub const SERVICE: &str = "Oxel";
+/// Previous service name used before 0.1.0-rc.6; migrated after the first window opens.
+pub const LEGACY_SERVICE: &str = "dev.oxel.Oxel";
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -23,8 +25,15 @@ pub trait Vault: Send + Sync {
     fn delete(&self, account: u64) -> Result<(), VaultError>;
     /// Every account with a saved sign-in. Finds them again after the cache was deleted.
     fn accounts(&self) -> Result<Vec<u64>, VaultError>;
+    fn finish_migration(&self, _account: u64) -> Result<(), VaultError> {
+        Ok(())
+    }
     /// Whether a sign-in saved now would be gone after the app ends, because the system has no place for it.
     fn forgets(&self) -> bool {
+        false
+    }
+    /// Whether this vault writes to the operating system's credential store rather than memory.
+    fn is_system(&self) -> bool {
         false
     }
 }
@@ -57,7 +66,7 @@ pub struct SystemVault;
 mod system {
     use security_framework::{
         item::{ItemClass, ItemSearchOptions, Limit, Reference, SearchResult},
-        passwords as keychain,
+        passwords::{self as keychain, PasswordOptions},
     };
 
     use super::*;
@@ -77,7 +86,13 @@ mod system {
         if refused.code() == NOT_OURS {
             let find = || {
                 let mut query = ItemSearchOptions::new();
-                query.class(ItemClass::generic_password()).service(service).account(account).load_refs(true).search()
+                query
+                    .class(ItemClass::generic_password())
+                    .service(service)
+                    .account(account)
+                    .load_refs(true)
+                    .limit(Limit::All)
+                    .search()
             };
             for item in find().unwrap_or_default() {
                 if let SearchResult::Ref(Reference::KeychainItem(item)) = item {
@@ -92,36 +107,100 @@ mod system {
         Err(VaultError::Keychain(refused.to_string()))
     }
 
-    impl Vault for SystemVault {
-        fn load(&self, account: u64) -> Result<Option<Tokens>, VaultError> {
-            match keychain::get_generic_password(SERVICE, &account.to_string()) {
-                Ok(data) => serde_json::from_slice(&data).map(Some).map_err(|_| VaultError::Corrupt),
-                Err(e) if e.code() == NOT_FOUND => Ok(None),
-                Err(e) => Err(VaultError::Keychain(e.to_string())),
+    fn load_from(service: &str, account: &str) -> Result<Option<Tokens>, VaultError> {
+        match keychain::get_generic_password(service, account) {
+            Ok(data) => serde_json::from_slice(&data).map(Some).map_err(|_| VaultError::Corrupt),
+            Err(e) if e.code() == NOT_FOUND => Ok(None),
+            Err(e) => Err(VaultError::Keychain(e.to_string())),
+        }
+    }
+
+    fn save_to(service: &str, account: &str, data: &[u8]) -> Result<(), VaultError> {
+        let options = || {
+            let mut options = PasswordOptions::new_generic_password(service, account);
+            options.set_label(service);
+            options
+        };
+        match keychain::set_generic_password_options(data, options()) {
+            Ok(()) => Ok(()),
+            // An existing item under this service may carry a different label; update by service+account.
+            Err(e) if e.code() == NOT_FOUND => {
+                keychain::set_generic_password(service, account, data).map_err(|e| VaultError::Keychain(e.to_string()))
             }
+            // An existing item owned by an earlier build can't be updated in place; replace it.
+            Err(e) if e.code() == NOT_OURS => {
+                remove(service, account)?;
+                keychain::set_generic_password_options(data, options()).map_err(|e| VaultError::Keychain(e.to_string()))
+            }
+            Err(e) => Err(VaultError::Keychain(e.to_string())),
         }
-        fn save(&self, account: u64, tokens: &Tokens) -> Result<(), VaultError> {
-            let data = serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?;
-            keychain::set_generic_password(SERVICE, &account.to_string(), &data)
-                .map_err(|e| VaultError::Keychain(e.to_string()))
+    }
+
+    fn accounts_in(service: &str) -> Result<Vec<u64>, VaultError> {
+        let found = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(service)
+            .load_attributes(true)
+            .limit(Limit::All)
+            .search();
+        match found {
+            Ok(items) => Ok(items.iter().filter_map(|item| item.simplify_dict()?.get("acct")?.parse().ok()).collect()),
+            Err(e) if e.code() == NOT_FOUND => Ok(vec![]),
+            Err(e) => Err(VaultError::Keychain(e.to_string())),
         }
-        fn delete(&self, account: u64) -> Result<(), VaultError> {
-            remove(SERVICE, &account.to_string())
+    }
+
+    struct Service(&'static str);
+    impl Vault for Service {
+        fn load(&self, id: u64) -> Result<Option<Tokens>, VaultError> {
+            load_from(self.0, &id.to_string())
+        }
+        fn save(&self, id: u64, tokens: &Tokens) -> Result<(), VaultError> {
+            save_to(self.0, &id.to_string(), &serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?)
+        }
+        fn delete(&self, id: u64) -> Result<(), VaultError> {
+            remove(self.0, &id.to_string())
         }
         fn accounts(&self) -> Result<Vec<u64>, VaultError> {
-            let found = ItemSearchOptions::new()
-                .class(ItemClass::generic_password())
-                .service(SERVICE)
-                .load_attributes(true)
-                .limit(Limit::All)
-                .search();
-            match found {
-                Ok(items) => {
-                    Ok(items.iter().filter_map(|item| item.simplify_dict()?.get("acct")?.parse().ok()).collect())
-                }
-                Err(e) if e.code() == NOT_FOUND => Ok(vec![]),
-                Err(e) => Err(VaultError::Keychain(e.to_string())),
-            }
+            accounts_in(self.0)
+        }
+    }
+
+    impl SystemVault {
+        /// Replaces any existing Keychain entry for `account` with a fresh item created by this executable,
+        /// so `login.keychain-db` binds the item's Partition ID to this build's `cdhash`.
+        pub fn adopt(&self, account: u64, tokens: &Tokens) -> Result<(), VaultError> {
+            let acct = account.to_string();
+            let data = serde_json::to_vec(tokens).map_err(|_| VaultError::Corrupt)?;
+            remove(SERVICE, &acct)?;
+            save_to(SERVICE, &acct, &data)
+        }
+    }
+
+    impl Vault for SystemVault {
+        fn load(&self, account: u64) -> Result<Option<Tokens>, VaultError> {
+            load_migrating(&Service(SERVICE), &Service(LEGACY_SERVICE), account)
+        }
+        fn finish_migration(&self, id: u64) -> Result<(), VaultError> {
+            finish_migration(&Service(SERVICE), &Service(LEGACY_SERVICE), id)
+        }
+        fn save(&self, account: u64, tokens: &Tokens) -> Result<(), VaultError> {
+            Service(SERVICE).save(account, tokens)
+        }
+        fn delete(&self, account: u64) -> Result<(), VaultError> {
+            let acct = account.to_string();
+            remove(SERVICE, &acct)?;
+            remove(LEGACY_SERVICE, &acct)
+        }
+        fn accounts(&self) -> Result<Vec<u64>, VaultError> {
+            let mut found = accounts_in(SERVICE)?;
+            found.extend(accounts_in(LEGACY_SERVICE)?);
+            found.sort_unstable();
+            found.dedup();
+            Ok(found)
+        }
+        fn is_system(&self) -> bool {
+            true
         }
     }
 
@@ -152,6 +231,29 @@ mod system {
                 .unwrap();
             assert!(!left.status.success());
         }
+
+        #[test]
+        #[ignore = "uses the login Keychain"]
+        fn migrates_legacy_service_and_sets_label() {
+            let (current, legacy, account) = ("dev.oxel.test.new", "dev.oxel.test.old", "42");
+            let _ = remove(current, account);
+            let _ = remove(legacy, account);
+            let tokens = Tokens { access: "tok".into(), refresh: None, expires_at: Some(9), scopes: "repo".into() };
+            let data = serde_json::to_vec(&tokens).unwrap();
+            save_to(legacy, account, &data).unwrap();
+            assert_eq!(load_migrating(&Service(current), &Service(legacy), 42).unwrap(), Some(tokens.clone()));
+            finish_migration(&Service(current), &Service(legacy), 42).unwrap();
+            assert_eq!(load_from(current, account).unwrap(), Some(tokens));
+            assert!(load_from(legacy, account).unwrap().is_none());
+            let meta = Command::new("/usr/bin/security")
+                .args(["find-generic-password", "-s", current, "-a", account])
+                .output()
+                .unwrap();
+            assert!(meta.status.success());
+            let stdout = String::from_utf8_lossy(&meta.stdout);
+            assert!(stdout.contains(&format!("0x00000007 <blob>=\"{current}\"")));
+            remove(current, account).unwrap();
+        }
     }
 }
 
@@ -162,3 +264,39 @@ mod system;
 #[cfg(target_os = "linux")]
 #[path = "vault/linux.rs"]
 mod system;
+
+#[cfg(any(test, target_os = "macos"))]
+fn load_migrating(current: &dyn Vault, legacy: &dyn Vault, id: u64) -> Result<Option<Tokens>, VaultError> {
+    if let Some(tokens) = current.load(id)? {
+        return Ok(Some(tokens));
+    }
+    legacy.load(id)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn finish_migration(current: &dyn Vault, legacy: &dyn Vault, id: u64) -> Result<(), VaultError> {
+    if let Some(old) = legacy.load(id)? {
+        if current.load(id)?.is_none() {
+            current.save(id, &old)?;
+        }
+        legacy.delete(id)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn rollback_can_read_the_old_item_until_startup_succeeds() {
+    let (new, old) = (MemoryVault::default(), MemoryVault::default());
+    let mut t = Tokens { access: "old".into(), refresh: None, expires_at: None, scopes: String::new() };
+    old.save(1, &t).unwrap();
+    assert_eq!(load_migrating(&new, &old, 1).unwrap(), Some(t.clone()));
+    assert_eq!(old.load(1).unwrap(), Some(t.clone()));
+    t.access = "renewed".into();
+    new.save(1, &t).unwrap();
+    finish_migration(&new, &old, 1).unwrap();
+    assert_eq!(load_migrating(&new, &old, 1).unwrap(), Some(t.clone()));
+    assert!(old.load(1).unwrap().is_none());
+    old.save(2, &t).unwrap();
+    finish_migration(&new, &old, 2).unwrap();
+    assert_eq!(new.load(2).unwrap(), Some(t));
+}

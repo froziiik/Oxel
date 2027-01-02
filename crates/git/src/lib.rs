@@ -17,6 +17,7 @@ mod guard;
 mod here;
 mod history;
 mod hooks;
+mod lfs;
 mod maintain;
 mod make_patch;
 mod message;
@@ -68,6 +69,7 @@ pub use graph::{GraphRow, Line, graph, graph_following};
 pub use here::{HOOKS, Hook, HookState, Hooks, Identity, Ignore, IgnoreFor, PullWay};
 pub use history::{BlameLine, Commit, CommitOptions, LogOptions, TreeEntry, TreeEntryKind, Unpushed};
 pub use hooks::{COMMIT_HOOKS, Committed, Stop};
+pub use lfs::{LfsFile, LfsLock, LfsPattern, LfsPrunePreview, LfsStatus};
 pub use maintain::{LostCommit, Space, Upkeep};
 pub use message::{CommitAs, Counts, Person, Template, email_counts, issue_in_branch, with_trailers};
 pub use patch::FileChange;
@@ -95,7 +97,7 @@ pub use tags::{NewTag, Note, RemoteTag};
 pub use tidy::{Cleaned, OnlyHere, Trash, Untracked};
 pub use undo::{Moved, Snapshot, UndoEntry};
 pub use wiki::{Author, Login, Wiki, WikiCommit, WikiFile};
-pub use worktrees::{RemovedWorktree, Unsaved, Worktree, WorktreeFrom, folder_size};
+pub use worktrees::{RemovedWorktree, Unsaved, Worktree, WorktreeFrom, folder_size, same_folder};
 
 #[derive(Debug, Error)]
 pub enum GitError {
@@ -103,6 +105,8 @@ pub enum GitError {
     NotFound(String),
     #[error("git executable not found in PATH")]
     NoGit,
+    #[error("git-lfs executable not found in PATH")]
+    NoGitLfs,
     #[error("conflict: {0}")]
     Conflict(String),
     #[error("push rejected: {0}")]

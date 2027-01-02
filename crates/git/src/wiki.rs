@@ -2,6 +2,7 @@
 //! two names that differ only in case, or one with a `:`, so everything goes through git's objects.
 
 use std::{
+    collections::BTreeMap,
     ffi::{OsStr, OsString},
     fmt,
     path::{Path, PathBuf},
@@ -62,6 +63,17 @@ pub struct Wiki {
     dir: PathBuf,
     url: String,
     login: Option<Login>,
+}
+
+/// A folder of a commit, to change it without an index. In an index Git for Windows refuses names such as `a:b.md`.
+/// Names are bytes, because nothing makes them UTF-8.
+#[derive(Default)]
+struct Folder(BTreeMap<Vec<u8>, Entry>);
+
+enum Entry {
+    /// Mode, kind and object, as `ls-tree` says it and `mktree` wants it.
+    Kept(String),
+    Opened(Folder),
 }
 
 impl Wiki {
@@ -148,7 +160,8 @@ impl Wiki {
         let limit = format!("-{limit}");
         // Looking for renames would fetch every big file that ever was in the wiki.
         let mut args = vec!["log", "-z", "--no-renames", "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%B", &*limit, rev, "--"];
-        args.extend(path);
+        let path = path.map(exactly);
+        args.extend(path.as_deref());
         let listed = self.git(args)?.stdout_string();
         Ok(listed
             .split('\0')
@@ -175,7 +188,8 @@ impl Wiki {
         };
         check_id(&from)?;
         let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", &*from, to, "--"];
-        args.extend(path);
+        let path = path.map(exactly);
+        args.extend(path.as_deref());
         Ok(self.git(args)?.stdout_string())
     }
 
@@ -220,7 +234,6 @@ impl Wiki {
         if let Some(dir) = git_dir {
             cmd.arg("--git-dir").arg(dir);
         }
-        cmd.arg("--literal-pathspecs");
         let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
         let what = args.first().map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
         cmd.args(&args).envs(env.iter().map(|(k, v)| (k, v)));
@@ -260,6 +273,11 @@ fn refusal(what: String, out: &Output) -> GitError {
         return GitError::Auth(words);
     }
     classify_error(what, &words, "")
+}
+
+/// This file and no pattern. From the top, because Git for Windows otherwise takes `a:b.md` for a file on drive `a:`.
+fn exactly(path: &str) -> String {
+    format!(":(top,literal){path}")
 }
 
 fn is_id(text: &str) -> bool {
@@ -314,52 +332,85 @@ impl Wiki {
         author: &Author,
     ) -> Result<String> {
         check_id(parent)?;
-        let index =
-            self.dir.join(format!("oxel-index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let made = self.commit_with(&index, parent, changes, message, author);
-        let _ = std::fs::remove_file(&index);
-        made
-    }
-
-    fn commit_with(
-        &self,
-        index: &Path,
-        parent: &str,
-        changes: &[(String, Option<Vec<u8>>)],
-        message: &str,
-        author: &Author,
-    ) -> Result<String> {
-        let env = [("GIT_INDEX_FILE", OsString::from(dunce::simplified(index)))];
-        let run = |args: &[&str], input: Option<&[u8]>, env: &[(&str, OsString)]| {
-            self.run(&self.dir, Some(&self.dir), args, input, env).map(|out| out.stdout_string().trim().to_string())
-        };
-        // Names that differ only in case are different files here.
-        run(&["-c", "core.ignoreCase=false", "read-tree", parent], None, &env)?;
-        let mut lines = Vec::new();
+        let mut root = self.folder(parent)?;
         for (path, content) in changes {
             let bad = |part: &str| part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git");
-            if path.contains('\0') || path.split('/').any(bad) {
+            let parts: Vec<&str> = path.split('/').collect();
+            if path.contains('\0') || parts.iter().any(|part| bad(part)) {
                 return Err(GitError::InvalidInput(format!("a file can't be called {path}")));
             }
-            let line = match content {
-                Some(content) => {
-                    let blob = run(&["hash-object", "-w", "--stdin"], Some(content), &[])?;
-                    format!("100644 {blob}\t{path}\0")
-                }
-                None => format!("0 {}\t{path}\0", "0".repeat(40)),
-            };
-            lines.extend_from_slice(line.as_bytes());
+            let blob = content.as_deref().map(|content| self.keep(content)).transpose()?;
+            self.put(&mut root, &parts, blob.as_deref())?;
         }
-        run(&["-c", "core.ignoreCase=false", "update-index", "-z", "--index-info"], Some(&lines), &env)?;
-        // The big files that were never fetched are missing here, and stay as they are.
-        let tree = run(&["write-tree", "--missing-ok"], None, &env)?;
+        let tree = self.keep_folder(&root)?;
         let who = [
             ("GIT_AUTHOR_NAME", OsString::from(&author.name)),
             ("GIT_AUTHOR_EMAIL", OsString::from(&author.email)),
             ("GIT_COMMITTER_NAME", OsString::from(&author.name)),
             ("GIT_COMMITTER_EMAIL", OsString::from(&author.email)),
         ];
-        run(&["commit-tree", &tree, "-p", parent, "-F", "-"], Some(message.as_bytes()), &who)
+        let args = ["commit-tree", &tree, "-p", parent, "-F", "-"];
+        let out = self.run(&self.dir, Some(&self.dir), args, Some(message.as_bytes()), &who)?;
+        Ok(out.stdout_string().trim().to_string())
+    }
+
+    fn folder(&self, tree: &str) -> Result<Folder> {
+        let listed = self.git(["ls-tree", "-z", "--full-tree", tree])?.stdout;
+        let entries = listed.split(|b| *b == 0).filter_map(|line| {
+            let tab = line.iter().position(|b| *b == b'\t')?;
+            Some((line[tab + 1..].to_vec(), Entry::Kept(String::from_utf8(line[..tab].to_vec()).ok()?)))
+        });
+        Ok(Folder(entries.collect()))
+    }
+
+    /// Gives a file this content, or takes it away. A file and a folder of the same name replace each other.
+    fn put(&self, folder: &mut Folder, parts: &[&str], blob: Option<&str>) -> Result<()> {
+        let Some((name, inner)) = parts.split_first() else { return Ok(()) };
+        let there = folder.0.get(name.as_bytes());
+        let tree = match there {
+            Some(Entry::Kept(about)) => about.strip_prefix("040000 tree ").map(str::to_owned),
+            _ => None,
+        };
+        let is_folder = tree.is_some() || matches!(there, Some(Entry::Opened(_)));
+        if inner.is_empty() {
+            match blob {
+                Some(blob) => drop(folder.0.insert(name.as_bytes().into(), Entry::Kept(format!("100644 blob {blob}")))),
+                None if !is_folder => drop(folder.0.remove(name.as_bytes())),
+                None => {}
+            }
+            return Ok(());
+        }
+        if blob.is_none() && !is_folder {
+            return Ok(());
+        }
+        if !matches!(there, Some(Entry::Opened(_))) {
+            let opened = tree.map(|tree| self.folder(&tree)).transpose()?.unwrap_or_default();
+            folder.0.insert(name.as_bytes().into(), Entry::Opened(opened));
+        }
+        match folder.0.get_mut(name.as_bytes()) {
+            Some(Entry::Opened(next)) => self.put(next, inner, blob),
+            _ => Ok(()),
+        }
+    }
+
+    /// Stores a folder with those in it, and says what git calls it.
+    fn keep_folder(&self, folder: &Folder) -> Result<String> {
+        let mut lines = Vec::new();
+        for (name, entry) in &folder.0 {
+            let about = match entry {
+                Entry::Kept(about) => about.clone(),
+                // Git has no empty folders.
+                Entry::Opened(folder) if folder.0.is_empty() => continue,
+                Entry::Opened(folder) => format!("040000 tree {}", self.keep_folder(folder)?),
+            };
+            lines.extend_from_slice(about.as_bytes());
+            lines.push(b'\t');
+            lines.extend_from_slice(name);
+            lines.push(0);
+        }
+        // The big files that were never fetched are missing here, and stay as they are.
+        let out = self.run(&self.dir, Some(&self.dir), ["mktree", "-z", "--missing"], Some(&lines), &[])?;
+        Ok(out.stdout_string().trim().to_string())
     }
 
     /// Sends a commit. Refused with [`GitError::Rejected`] if somebody else was faster.

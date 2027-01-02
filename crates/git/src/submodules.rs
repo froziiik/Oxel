@@ -213,7 +213,8 @@ impl Repo {
         if !real.starts_with(self.path().canonicalize().ok()?) || !real.join(".git").exists() {
             return None;
         }
-        Repo::open(real).ok()
+        // Git doesn't take the prefix `\\?\` of a real path on Windows.
+        Repo::open(dunce::simplified(&real)).ok()
     }
 
     fn pointer(&self, list: &[&str], path: &str) -> Result<Option<String>> {
@@ -326,7 +327,11 @@ impl Repo {
             None => None,
         };
         let url = self.config(&format!("remote.{}.url", remote.as_deref().unwrap_or("origin")))?;
-        Ok(url.unwrap_or_else(|| self.path().display().to_string()))
+        Ok(url.unwrap_or_else(|| {
+            let folder = self.path().display().to_string();
+            // Git writes its own folder this way on Windows too.
+            if cfg!(windows) { folder.replace('\\', "/") } else { folder }
+        }))
     }
 }
 
@@ -335,15 +340,16 @@ fn resolve(base: &str, url: &str) -> String {
     if !url.starts_with("./") && !url.starts_with("../") {
         return url.to_owned();
     }
-    let mut base = base.trim_end_matches('/').to_owned();
+    let between = |c: char| c == '/' || cfg!(windows) && c == '\\';
+    let mut base = base.trim_end_matches(between).to_owned();
     let mut rest = url;
     let mut colon = false;
     loop {
         if let Some(after) = rest.strip_prefix("../") {
             rest = after;
-            match base.rfind('/').or_else(|| base.rfind(':')) {
+            match base.rfind(between).or_else(|| base.rfind(':')) {
                 Some(at) => {
-                    colon = !base[at..].starts_with('/');
+                    colon = !base[at..].starts_with(between);
                     base.truncate(at);
                 }
                 None => base = ".".into(),
@@ -362,9 +368,9 @@ fn server(url: &str) -> String {
     let host = match url.split_once("://") {
         Some(("file", _)) => return String::new(),
         Some((_, rest)) => rest.split('/').next().unwrap_or_default(),
-        // "git@host:path", unless a slash comes first.
+        // "git@host:path", unless a slash comes first or it is a drive of Windows.
         None => match url.split_once(':') {
-            Some((host, _)) if !host.contains('/') => host,
+            Some((host, _)) if !host.contains('/') && !(cfg!(windows) && host.len() == 1) => host,
             _ => return String::new(),
         },
     };
@@ -402,5 +408,15 @@ mod tests {
         ] {
             assert_eq!(server(url), host, "{url}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_is_a_folder_and_not_a_server() {
+        for url in [r"C:\src\lib", "D:/src/lib"] {
+            assert_eq!(server(url), "", "{url}");
+        }
+        assert_eq!(resolve(r"C:\src\app\", "../lib"), r"C:\src/lib");
+        assert_eq!(resolve("C:/src/app", "../lib"), "C:/src/lib");
     }
 }

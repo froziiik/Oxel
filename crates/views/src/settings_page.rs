@@ -9,6 +9,7 @@ mod advanced;
 mod alerts;
 mod appearance;
 mod catalog;
+mod dependencies;
 mod diagnostics;
 mod fonts;
 mod general;
@@ -63,6 +64,7 @@ fn icon(section: AppSettings) -> Octicon {
         AppSettings::PullRequests => Octicon::GitPullRequest,
         AppSettings::Git => Octicon::GitBranch,
         AppSettings::Access => Octicon::Key,
+        AppSettings::Dependencies => Octicon::PackageDependencies,
         AppSettings::Advanced => Octicon::Sliders,
         AppSettings::Storage => Octicon::Server,
         AppSettings::Diagnostics => Octicon::Pulse,
@@ -81,6 +83,7 @@ fn make(section: AppSettings, window: &mut Window, cx: &mut App) -> AnyView {
         AppSettings::PullRequests => cx.new(|_| pulls::PullRequests).into(),
         AppSettings::Git => cx.new(|cx| git::Git::new(window, cx)).into(),
         AppSettings::Access => cx.new(|cx| access::Access::new(window, cx)).into(),
+        AppSettings::Dependencies => cx.new(dependencies::Dependencies::new).into(),
         AppSettings::Advanced => cx.new(|_| advanced::Advanced).into(),
         AppSettings::Storage => cx.new(storage::Storage::new).into(),
         AppSettings::Diagnostics => cx.new(diagnostics::Diagnostics::new).into(),

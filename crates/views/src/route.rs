@@ -667,6 +667,7 @@ pub enum AppSettings {
     PullRequests,
     Git,
     Access,
+    Dependencies,
     Advanced,
     Storage,
     Diagnostics,
@@ -674,7 +675,7 @@ pub enum AppSettings {
 
 impl AppSettings {
     /// In the order of the list beside them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::General,
         Self::Account,
         Self::Usage,
@@ -685,6 +686,7 @@ impl AppSettings {
         Self::PullRequests,
         Self::Git,
         Self::Access,
+        Self::Dependencies,
         Self::Advanced,
         Self::Storage,
         Self::Diagnostics,
@@ -702,6 +704,7 @@ impl AppSettings {
             Self::PullRequests => "Pull requests",
             Self::Git => "Git",
             Self::Access => "GitHub access",
+            Self::Dependencies => "Dependencies",
             Self::Advanced => "Advanced",
             Self::Storage => "Storage",
             Self::Diagnostics => "Diagnostics",

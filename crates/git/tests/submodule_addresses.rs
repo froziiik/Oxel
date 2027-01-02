@@ -38,7 +38,7 @@ fn commit(dir: &Path, file: &str, text: &str) -> String {
 /// `lib` with three commits. `work` is a clone of `app`, which names the second one as `deps/lib`, not fetched yet.
 fn world() -> (World, [String; 3]) {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     for name in ["lib", "app"] {
         fs::create_dir(root.join(name)).unwrap();
         git(&root.join(name), &["init", "-qb", "main"]);

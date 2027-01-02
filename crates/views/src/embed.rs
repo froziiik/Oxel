@@ -9,7 +9,7 @@ use std::{
 
 use gpui_kit::{prelude::*, *};
 use sync::{Drawing, Picture, Sketch};
-use ui::{ActiveLook, Button, Octicon, WindowExt, color, octicon, video::Video};
+use ui::{ActiveLook, Button, Octicon, WindowExt, color, octicon};
 
 use crate::{
     bits::{hstack, vstack},
@@ -87,9 +87,10 @@ pub fn play_button() -> Div {
     )
 }
 
-/// Plays a video over the page. `shape` is its width and height.
+/// Plays a video or audio file over the page. `shape` is its width and height.
+#[cfg(target_os = "macos")]
 pub fn open_video(url: String, shape: (f32, f32), window: &mut Window, cx: &mut App) {
-    let Some(video) = Video::play(&url, window) else { return crate::leave(&url, crate::Gap::FileType, cx) };
+    let Some(video) = ui::video::Video::play(&url, window) else { return crate::leave(&url, crate::Gap::FileType, cx) };
     let shape = if shape.0 > 0. && shape.1 > 0. { shape } else { (640., 360.) };
     let size = window.viewport_size();
     let room = ((f32::from(size.width) - 128.).max(160.), (f32::from(size.height) - 200.).max(120.));
@@ -100,15 +101,282 @@ pub fn open_video(url: String, shape: (f32, f32), window: &mut Window, cx: &mut 
 }
 
 /// The player is gone as soon as the dialog is.
+#[cfg(target_os = "macos")]
 struct Movie {
-    video: Rc<Video>,
+    video: Rc<ui::video::Video>,
     size: (f32, f32),
 }
 
+#[cfg(target_os = "macos")]
 impl Render for Movie {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let video = self.video.clone();
         canvas(move |bounds, _, _| video.place(bounds), |_, _, _, _| {}).w(px(self.size.0)).h(px(self.size.1))
+    }
+}
+
+/// Plays a video or audio file over the page using the built-in cross-platform player.
+#[cfg(not(target_os = "macos"))]
+pub fn open_video(url: String, shape: (f32, f32), window: &mut Window, cx: &mut App) {
+    let Some((player, wake_rx)) = ui::video::MediaPlayer::open(&url) else {
+        return crate::leave(&url, crate::Gap::FileType, cx);
+    };
+    let shape = if shape.0 > 0. && shape.1 > 0. { shape } else { (640., 360.) };
+    let size = window.viewport_size();
+    let room = ((f32::from(size.width) - 128.).max(420.), (f32::from(size.height) - 240.).max(120.));
+    let zoom = (room.0 / shape.0).min(room.1 / shape.1).min(1.5);
+    let width = (shape.0 * zoom).max(420.).min(room.0);
+    let height = (shape.1 * zoom).max(64.).min(room.1);
+    let is_audio_hint = shape.1 <= 80.;
+    let title = if is_audio_hint { "Audio" } else { "Video" };
+    let view = cx.new(|cx| PlayerView::new(player, wake_rx, url, (width, height), cx));
+    window.open_dialog(cx, move |dialog, _, _| dialog.title(title).w(px(width + 48.)).child(view.clone()));
+}
+
+#[cfg(not(target_os = "macos"))]
+struct PlayerView {
+    player: ui::video::MediaPlayer,
+    url: String,
+    size: (f32, f32),
+    frame: Option<std::sync::Arc<RenderImage>>,
+    scrubber_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    volume_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    _wake: Task<()>,
+}
+
+#[cfg(not(target_os = "macos"))]
+impl PlayerView {
+    fn new(
+        player: ui::video::MediaPlayer,
+        wake_rx: ui::video::WakeReceiver,
+        url: String,
+        size: (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.on_release(|this, cx| {
+            if let Some(frame) = this.frame.take() {
+                cx.drop_image(frame, None);
+            }
+        })
+        .detach();
+        let wake = cx.spawn(async move |this, cx| {
+            while wake_rx.recv().await.is_ok() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            player,
+            url,
+            size,
+            frame: None,
+            scrubber_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
+            volume_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
+            _wake: wake,
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Render for PlayerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use ui::video::{PlayerState, format_time, seek_fraction_to_duration};
+
+        if let Some(next) = self.player.take_frame()
+            && let Some(old) = self.frame.replace(next)
+        {
+            cx.drop_image(old, Some(window));
+        }
+        let p = *cx.palette();
+        match self.player.state() {
+            PlayerState::Loading => div()
+                .w(px(self.size.0))
+                .h(px(self.size.1.max(120.)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(color(p.fg_muted))
+                .child("Loading…")
+                .into_any_element(),
+            PlayerState::Failed(why) => {
+                let mut col = vstack(12.)
+                    .w(px(self.size.0))
+                    .py(px(24.))
+                    .items_center()
+                    .justify_center()
+                    .child(octicon(Octicon::File, p.fg_muted).size(px(28.)))
+                    .child(div().text_color(color(p.fg_muted)).child(format!("This media can't be played: {why}.")));
+                if crate::leave::is_web(&self.url) {
+                    col = col.child(crate::leave::outside(
+                        "open-media-browser",
+                        "Open in browser",
+                        crate::Gap::FileType,
+                        self.url.clone(),
+                    ));
+                }
+                col.into_any_element()
+            }
+            PlayerState::Ready { playing, position, duration, has_video, has_audio, muted, volume, ended } => {
+                let progress = if duration.is_zero() {
+                    0.0_f32
+                } else {
+                    (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0) as f32
+                };
+                let effective_vol = if muted { 0.0 } else { volume.clamp(0.0, 1.0) };
+
+                let play_label = if playing {
+                    "Pause"
+                } else if ended {
+                    "Replay"
+                } else {
+                    "Play"
+                };
+                let play_btn = Button::new("media-play-pause")
+                    .small()
+                    .icon(if playing { Octicon::Pause } else { Octicon::Play })
+                    .accessibility_label(play_label)
+                    .tooltip(play_label)
+                    .on_click(cx.listener(|this, _, _, _| this.player.toggle_play()));
+
+                let scrubber_bounds = self.scrubber_bounds.clone();
+                let scrubber_click_bounds = self.scrubber_bounds.clone();
+                let scrubber = div()
+                    .id("media-scrubber")
+                    .role(Role::Slider)
+                    .aria_label("Seek playback position")
+                    .relative()
+                    .flex_1()
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                            let bounds = scrubber_click_bounds.get();
+                            let w = f32::from(bounds.size.width);
+                            if w > 0.0 && !duration.is_zero() {
+                                let frac = (f32::from(event.position.x - bounds.origin.x) / w).clamp(0.0, 1.0);
+                                this.player.seek(seek_fraction_to_duration(frac, duration));
+                            }
+                        }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(color(p.border_default))
+                            .overflow_hidden()
+                            .child(div().h_full().w(relative(progress)).bg(color(p.fg_accent))),
+                    )
+                    .child(
+                        canvas(move |bounds, _, _| scrubber_bounds.set(bounds), |_, _, _, _| {}).absolute().inset_0(),
+                    );
+
+                let mut controls = hstack(8.)
+                    .w_full()
+                    .items_center()
+                    .child(play_btn)
+                    .child(
+                        div().flex_none().text_size(px(12.)).text_color(color(p.fg_muted)).child(format_time(position)),
+                    )
+                    .child(scrubber)
+                    .child(
+                        div().flex_none().text_size(px(12.)).text_color(color(p.fg_muted)).child(format_time(duration)),
+                    );
+
+                if has_audio {
+                    let mute_label = if muted || effective_vol == 0.0 { "Unmute" } else { "Mute" };
+                    let mute_btn = Button::new("media-mute")
+                        .small()
+                        .icon(if muted || effective_vol == 0.0 { Octicon::Mute } else { Octicon::Unmute })
+                        .accessibility_label(mute_label)
+                        .tooltip(mute_label)
+                        .on_click(cx.listener(|this, _, _, _| this.player.toggle_mute()));
+
+                    let vol_bounds = self.volume_bounds.clone();
+                    let vol_click_bounds = self.volume_bounds.clone();
+                    let volume_bar = div()
+                        .id("media-volume")
+                        .role(Role::Slider)
+                        .aria_label("Volume")
+                        .relative()
+                        .flex_none()
+                        .w(px(56.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                                let bounds = vol_click_bounds.get();
+                                let w = f32::from(bounds.size.width);
+                                if w > 0.0 {
+                                    let frac = (f32::from(event.position.x - bounds.origin.x) / w).clamp(0.0, 1.0);
+                                    this.player.set_volume(frac);
+                                }
+                            }),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(4.))
+                                .rounded_full()
+                                .bg(color(p.border_default))
+                                .overflow_hidden()
+                                .child(div().h_full().w(relative(effective_vol)).bg(color(p.fg_accent))),
+                        )
+                        .child(
+                            canvas(move |bounds, _, _| vol_bounds.set(bounds), |_, _, _, _| {}).absolute().inset_0(),
+                        );
+
+                    controls = controls.child(mute_btn).child(volume_bar);
+                }
+
+                let stage = if has_video {
+                    let surface = match &self.frame {
+                        Some(frame) => img(frame.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element(),
+                        None => div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(color(p.fg_muted))
+                            .child("Loading frame…")
+                            .into_any_element(),
+                    };
+                    div()
+                        .id("media-video-surface")
+                        .role(Role::Button)
+                        .aria_label(play_label)
+                        .w(px(self.size.0))
+                        .h(px(self.size.1))
+                        .rounded(px(6.))
+                        .overflow_hidden()
+                        .bg(color(p.bg_inset))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, _| this.player.toggle_play()))
+                        .child(surface)
+                        .into_any_element()
+                } else {
+                    div()
+                        .w(px(self.size.0))
+                        .h(px(64.))
+                        .rounded(px(6.))
+                        .bg(color(p.bg_muted))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(octicon(Octicon::Unmute, p.fg_muted).size(px(28.)))
+                        .into_any_element()
+                };
+
+                vstack(12.).w(px(self.size.0)).child(stage).child(controls).into_any_element()
+            }
+        }
     }
 }
 

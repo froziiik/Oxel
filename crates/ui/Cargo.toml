@@ -14,8 +14,9 @@ serde_json.workspace = true
 # The version that gpui-kit has, for its grammars.
 tree-sitter = "0.27"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# Match the font metadata reader used by GPUI's cosmic-text backend.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# Match the font metadata reader used by GPUI's cosmic-text backend and avoid
+# mapping every installed font into GPUI on Windows.
 fontdb = "0.23"
 
 [target.'cfg(unix)'.dependencies]
@@ -29,6 +30,20 @@ profiler = ["gpui-kit/profiler"]
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
+
+# Plays videos and audio on Windows and Linux.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+report = { path = "../report" }
+async-channel.workspace = true
+mp4 = "0.14"
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+rodio = { version = "0.20", default-features = false, features = ["symphonia-all"] }
+tempfile = "3"
+ureq = "3"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+mp4 = "0.14"
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
 
 # Plays videos.
 [target.'cfg(target_os = "macos")'.dependencies]

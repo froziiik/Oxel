@@ -71,7 +71,7 @@ Keep naming uniform across layers: an area like `gists` has the same module/file
   - Never silence Clippy or compiler warnings with `#[allow(...)]` unless the reason is documented and unavoidable.
 - **Dependencies and licensing.** Do not add crates to `Cargo.toml` unless genuinely needed and GPL-3.0-or-later compatible. Whenever `Cargo.lock` changes, run `python3 -I tools/libraries.py` to update `assets/libraries.txt` (CI fails on `--check`).
 - **Keep docs in sync in the same commit.** When adding/moving a crate, module, page, route, rule, tool, or env var, update `docs/` and `FEATURES.md` in the same commit.
-- **Commit hygiene.** Never add AI attribution or `Co-Authored-By` trailers to commits or PRs.
+- **Commit hygiene.** Make each logical change its own focused commit (with its matching tests and docs) — do not bundle unrelated fixes, features, or refactors into one commit. Never add AI attribution or `Co-Authored-By` trailers to commits or PRs.
 
 ---
 

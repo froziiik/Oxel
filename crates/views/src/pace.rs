@@ -48,19 +48,9 @@ pub fn pause(pace: Pace, seen: bool, battery: bool) -> Option<Duration> {
     seen.then(|| Duration::from_secs(if battery { seconds * 2 } else { seconds }))
 }
 
-/// Whether the Mac runs on its battery.
+/// Whether the computer runs on its battery.
 pub fn on_battery() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        #[link(name = "IOKit", kind = "framework")]
-        unsafe extern "C" {
-            fn IOPSGetTimeRemainingEstimate() -> f64;
-        }
-        // SAFETY: it takes nothing and returns a number. -2 stands for "unlimited", with a charger.
-        unsafe { IOPSGetTimeRemainingEstimate() != -2. }
-    }
-    #[cfg(not(target_os = "macos"))]
-    false
+    !sync::power::plugged_in_cached()
 }
 
 /// Tells every page which one is on screen, `None` if the window can't be seen.

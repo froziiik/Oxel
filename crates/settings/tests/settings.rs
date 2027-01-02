@@ -1,6 +1,4 @@
-#![cfg(unix)]
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -543,8 +541,10 @@ fn edit_creates_missing_file_and_dirs() {
     assert_eq!(sf.current().0.theme.mode, Mode::Dark);
 }
 
+#[cfg(unix)]
 #[test]
 fn edit_through_symlink_preserves_symlink() {
+    use std::os::unix::fs::symlink;
     let tmp = TempDir::new("symlink");
     let dotfiles = tmp.path().join("dotfiles");
     let config = tmp.path().join("config");
@@ -681,6 +681,7 @@ fn searches_in_file_order() {
 
 #[test]
 fn search_edits_keep_the_rest_of_the_file() {
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let dir = TempDir::new("search");
     let path = dir.path().join("settings.toml");
@@ -695,12 +696,15 @@ fn search_edits_keep_the_rest_of_the_file() {
     assert_eq!(read(), format!("{}\n\n[searches]\n\"\" = \"x\"\n", TEMPLATE.trim_end()));
     let before = "density='compact'\r\n\r\n[searches]\r\n# first\r\n'a.b'  ='one' # tail\r\n\r\n# two\r\nb = '2'\r\n[font]\r\nsize=12";
     fs::write(&path, before).unwrap();
+    #[cfg(unix)]
     let ino = || fs::metadata(&path).unwrap().ino();
+    #[cfg(unix)]
     let initial = ino();
     file.move_search("a.b", Some("a.b")).unwrap();
     file.save_search("a.b", "one").unwrap();
     file.style_search("a.b", Some(""), None, Some(false)).unwrap();
     assert!(matches!(file.rename_search("a.b","b"),Err(SettingsError::NameTaken(k)) if k=="b"));
+    #[cfg(unix)]
     assert_eq!(initial, ino());
     file.move_search("a.b", None).unwrap();
     assert_eq!(

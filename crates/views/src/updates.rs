@@ -1,7 +1,7 @@
 //! Looks for a newer Oxel among its releases on GitHub, about once a day.
 //!
-//! On the Mac it can also replace itself with one, once the user clicks: see `sync::self_update`. Elsewhere, and
-//! where that doesn't work, it leads to the release.
+//! On macOS, Windows, and Linux AppImage it can also replace itself with one, once the user clicks: see
+//! `sync::self_update`. Elsewhere (such as `.deb` installs), and where that doesn't work, it leads to the release.
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use sync::{
     Priority, Want,
     self_update::{self, Update},
 };
-use ui::{Button, ButtonVariant, Notification, Octicon, WindowExt};
+use ui::{Button, ButtonVariant, Disableable, Notification, Octicon, WindowExt};
 
 use crate::{Hub, Route, hub};
 
@@ -126,17 +126,34 @@ impl Hub {
     }
 }
 
-/// The button for a newer version, which goes one step further with each click: load, restart. Where Oxel can't replace
-/// itself, it leads to the release.
+fn restart(window: &mut Window, cx: &mut App) {
+    let engine = hub(cx).read(cx).engine.clone();
+    let Some(ready) = engine.begin_restart() else { return };
+    let handle = window.window_handle();
+    window.push_notification(Notification::info("Preparing update…"), cx);
+    let swap = cx.background_spawn(async move { engine.swap_on_exit(&ready) });
+    cx.spawn(async move |cx| match swap.await {
+        Ok(()) => cx.update(|cx| cx.quit()),
+        Err(e) => {
+            let _ = handle.update(cx, |_, window, cx| {
+                window.push_notification(Notification::warning(format!("Couldn't restart Oxel: {e}")), cx);
+            });
+        }
+    })
+    .detach();
+}
+
 pub fn button(id: &'static str, cx: &App) -> Option<Button> {
     let shared = hub(cx).read(cx);
-    if let Update::Ready(ready) = shared.engine.self_update() {
+    let update = shared.engine.self_update();
+    if update == Update::Preparing {
+        return Some(Button::new(id).small().label("Preparing update…").disabled(true));
+    }
+    if let Update::Ready(ready) = update {
         let label = format!("Restart for Oxel {}", ready.version);
-        return Some(Button::new(id).small().icon(Octicon::Sync).label(label).on_click(move |_, _, cx| {
-            if hub(cx).read(cx).engine.swap_on_exit(&ready).is_ok() {
-                cx.quit();
-            }
-        }));
+        return Some(
+            Button::new(id).small().icon(Octicon::Sync).label(label).on_click(|_, window, cx| restart(window, cx)),
+        );
     }
     let (account, release, version) = shared.newer_release()?;
     let button = Button::new(id).small().icon(Octicon::Download);
@@ -147,7 +164,7 @@ pub fn button(id: &'static str, cx: &App) -> Option<Button> {
             hub(cx).clone().update(cx, |hub, cx| hub.open(account, route, false, cx));
         }
     };
-    Some(match shared.engine.self_update() {
+    Some(match update {
         Update::Loading(percent) => {
             button.label(format!("Oxel {version}: {percent}%")).tooltip("Loading the new version").on_click(open)
         }
@@ -169,6 +186,8 @@ fn show_update_dialog(account: u64, release: Release, version: String, window: &
     let title = format!("Oxel {version} is available");
     let description = if can_replace {
         format!("You have Oxel {VERSION}. Download and install {version} now?")
+    } else if cfg!(target_os = "linux") {
+        format!("You have Oxel {VERSION}. Update through your package manager or open the release notes for {version}?")
     } else {
         format!("You have Oxel {VERSION}. Open the release notes for {version}?")
     };
@@ -199,22 +218,23 @@ pub fn check_now(window: &mut Window, cx: &mut App) {
     let shared = hub(cx).read(cx);
     if let Update::Ready(ready) = shared.engine.self_update() {
         let title = format!("Oxel {} is ready", ready.version);
-        let ready = ready.clone();
+
         window.open_alert_dialog(cx, move |dialog, _, _| {
-            let ready = ready.clone();
             dialog
                 .title(title.clone())
                 .description("Restart Oxel to finish installing the update.")
                 .show_cancel(true)
                 .ok_text("Restart and Update")
                 .ok_variant(ButtonVariant::Primary)
-                .on_ok(move |_, _, cx| {
-                    if hub(cx).read(cx).engine.swap_on_exit(&ready).is_ok() {
-                        cx.quit();
-                    }
+                .on_ok(|_, window, cx| {
+                    restart(window, cx);
                     true
                 })
         });
+        return;
+    }
+    if shared.engine.self_update() == Update::Preparing {
+        window.push_notification(Notification::info("Preparing update…"), cx);
         return;
     }
     if let Update::Loading(percent) = shared.engine.self_update() {
@@ -299,6 +319,14 @@ mod tests {
     use core::prelude::v1::test;
 
     use super::*;
+
+    #[test]
+    fn restart_never_runs_the_blocking_swap_in_a_click_handler() {
+        let source = include_str!("updates.rs").split("#[cfg(test)]").next().unwrap();
+        for line in source.lines().filter(|line| line.contains(".swap_on_exit(")) {
+            assert!(line.contains("background_spawn"), "{line}");
+        }
+    }
 
     fn best(tags: &[&str], than: &str) -> Option<String> {
         let release =

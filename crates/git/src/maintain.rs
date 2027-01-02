@@ -25,6 +25,10 @@ pub struct Space {
     pub leftovers: u64,
     /// All of it.
     pub bytes: u64,
+    /// Objects cached in `.git/lfs/objects`.
+    pub lfs_objects: u64,
+    /// Total bytes cached in `.git/lfs/objects`.
+    pub lfs_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +51,11 @@ pub struct LostCommit {
 
 impl Repo {
     pub fn space(&self) -> Result<Space> {
-        Ok(parse_space(&self.git_read(["count-objects", "-v"])?.stdout_string()))
+        let mut space = parse_space(&self.git_read(["count-objects", "-v"])?.stdout_string());
+        let (lfs_objects, lfs_bytes) = self.lfs_cache_space();
+        space.lfs_objects = lfs_objects;
+        space.lfs_bytes = lfs_bytes;
+        Ok(space)
     }
 
     /// `false` if it was stopped, which harms nothing. Nothing is fetched, and no setting is changed.
@@ -150,6 +158,8 @@ fn parse_space(text: &str) -> Space {
         leftovers: value("garbage"),
         // In KiB.
         bytes: (value("size") + value("size-pack") + value("size-garbage")) * 1024,
+        lfs_objects: 0,
+        lfs_bytes: 0,
     }
 }
 

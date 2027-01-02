@@ -615,6 +615,7 @@ pub struct Workspace {
 pub fn open(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Workspace>)>> {
     let (bounds, display_id) = crate::frame::restore(&hub(cx).read(cx).store, cx);
     let options = WindowOptions {
+        app_id: Some("dev.oxel.Oxel".into()),
         window_bounds: Some(bounds),
         display_id,
         window_min_size: Some(size(px(crate::frame::SMALLEST.0), px(crate::frame::SMALLEST.1))),

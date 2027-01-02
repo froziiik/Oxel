@@ -107,8 +107,9 @@ fn signing_in_again_adds_a_permission_and_asks_anew() {
     world.vault.save(1, &old).unwrap();
     let store = world.store();
     let engine = world.engine(&store, |_| {});
-    until("the old permissions", || engine.has_scope(1, "read:user").is_some());
-    assert_eq!((engine.has_scope(1, "repo"), engine.has_scope(1, "read:user")), (Some(true), Some(false)));
+    // `has_scope` is `None` for a moment whenever a request holds the session, so wait for each answer.
+    until("the old permission", || engine.has_scope(1, "repo") == Some(true));
+    until("the missing permission", || engine.has_scope(1, "read:user") == Some(false));
     // A page needs its account, which is saved a moment later.
     until("the account", || !store.accounts().unwrap().is_empty());
     store.save_page(1, "k", "[1]", None, None).unwrap();

@@ -176,6 +176,12 @@ impl BytesView {
     }
 }
 
+/// Whether to offer opening a cached file in the system's default application.
+/// macOS uses Quick Look instead.
+fn can_open_with_default(quick_look_here: bool, has_cached_file: bool) -> bool {
+    !quick_look_here && has_cached_file
+}
+
 impl BytesView {
     fn quick_look(&mut self, window: &Window) {
         if self.file.is_none() && self.lent.is_none() {
@@ -185,6 +191,12 @@ impl BytesView {
         }
         if let Some(file) = &self.file {
             ui::quick_look::show(file, window);
+        }
+    }
+
+    fn open_with_default(&self, cx: &mut App) {
+        if let Some(file) = &self.file {
+            cx.open_with_system(file);
         }
     }
 }
@@ -265,6 +277,15 @@ impl Render for BytesView {
                                 .on_click(cx.listener(|this, _, window, _| this.quick_look(window))),
                         )
                     })
+                    .when(can_open_with_default(ui::quick_look::HERE, self.file.is_some()), |d| {
+                        d.child(
+                            Button::new("open-default-app")
+                                .small()
+                                .icon(Octicon::LinkExternal)
+                                .label("Open with default app")
+                                .on_click(cx.listener(|this, _, _, cx| this.open_with_default(cx))),
+                        )
+                    })
                     .child(
                         Button::new("download-file")
                             .small()
@@ -322,5 +343,13 @@ mod tests {
         assert!(note(r#"{"size": 5000000, "content": "", "encoding": "none"}"#).contains("larger than 1 MB"));
         assert!(note(r#"{"size": 0, "content": ""}"#).contains("empty"));
         assert!(note("<html>").contains("can't be read"));
+    }
+
+    #[test]
+    fn default_app_button_is_offered_only_without_quick_look_for_cached_files() {
+        assert!(!can_open_with_default(true, true));
+        assert!(!can_open_with_default(true, false));
+        assert!(!can_open_with_default(false, false));
+        assert!(can_open_with_default(false, true));
     }
 }

@@ -1,13 +1,14 @@
 //! Staging and discarding parts of a file: lines, words and halves of a hunk.
-#![cfg(unix)]
 
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Stdio},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use git::{GitError, Kind, Pick, Piece, Repo, hunk_text, split_hunk, whitespace_rows, with_words, word_pair};
 use tempfile::TempDir;
@@ -47,7 +48,9 @@ impl World {
         let dir = TempDir::new().unwrap();
         let at = dir.path();
         git(at, &["init", "-q", "-b", "main"]);
-        for (key, value) in [("user.name", "T"), ("user.email", "t@oxel.dev"), ("commit.gpgsign", "false")] {
+        for (key, value) in
+            [("user.name", "T"), ("user.email", "t@oxel.dev"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+        {
             git(at, &["config", key, value]);
         }
         for (key, value) in config {
@@ -114,9 +117,10 @@ fn words_are_staged_like_with_an_edited_hunk() {
     let theirs = World::new(old, new);
     let editor = theirs.at().join(".git/editor.sh");
     fs::write(&editor, format!("#!/bin/sh\nsed -i.bak 's/^+let.*/+{wanted}/' \"$1\"\n")).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
     let mut add = command(theirs.at(), &["add", "-p", FILE])
-        .env("GIT_EDITOR", &editor)
+        .env("GIT_EDITOR", format!("sh '{}'", editor.display().to_string().replace('\\', "/")))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
@@ -211,6 +215,7 @@ fn undo_refuses_after_another_change() {
     same(&world.file(), b"mine\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn whole_files_come_back_with_their_bytes_and_permissions() {
     let world = World::with(&[("core.autocrlf", "input")], b"a\n", b"a\r\nb\n");
@@ -247,7 +252,19 @@ fn a_repository_inside_and_a_way_out_are_left_alone() {
 
     let outside = TempDir::new().unwrap();
     fs::write(outside.path().join("f"), "x").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), world.at().join("out")).unwrap();
+    // Unlike a link this needs no rights on Windows, and leads out just the same.
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(world.at().join("out"))
+            .arg(outside.path())
+            .status()
+            .unwrap()
+            .success()
+    );
     assert!(world.repo.discard(&["out/f"]).is_err());
     assert!(world.repo.discard(&["../f"]).is_err());
     assert!(outside.path().join("f").exists());
@@ -287,11 +304,12 @@ fn new_and_deleted_files_by_line() {
     let world = World::new(b"a\nb\n", b"a\nb\n");
     let new = "run me.sh";
     fs::write(world.at().join(new), "one\ntwo\n").unwrap();
+    #[cfg(unix)]
     fs::set_permissions(world.at().join(new), fs::Permissions::from_mode(0o755)).unwrap();
     let patch = world.repo.diff_file(new, None, false).unwrap();
     world.repo.stage_lines(new, &patch, &rows(&patch, &["+two"]), false).unwrap();
     let entry = || String::from_utf8(git(world.at(), &["ls-files", "-s", new])).unwrap();
-    assert!(entry().starts_with("100755 "));
+    assert!(entry().starts_with(if cfg!(unix) { "100755 " } else { "100644 " }));
     same(&git(world.at(), &["cat-file", "blob", ":run me.sh"]), b"two\n");
     assert!(world.repo.stage_lines(new, &patch, &rows(&patch, &["+two"]), false).is_err());
     let patch = world.repo.diff_file(new, None, true).unwrap();
@@ -315,6 +333,7 @@ fn new_and_deleted_files_by_line() {
     assert!(!world.at().join(FILE).exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn permissions_and_what_is_no_text() {
     let world = World::new(b"a\nb\xff\nc\n", b"A\nb\xff\nc\n");
@@ -336,6 +355,7 @@ fn permissions_and_what_is_no_text() {
     assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o755);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_that_became_a_link_goes_whole() {
     let world = World::new(b"a\n", b"a\n");
@@ -476,7 +496,9 @@ fn retype(w: &World, header: &str, from: &str, to: &str) -> git::Result<git::Dis
 fn a_hunk_is_edited_and_brought_back() {
     let new = b"1\n2\nthree\n4\n5\n6\n7\n8\n9\n10\n11\ntwelve\n13\n";
     let w = World::new(b"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n", new);
+    #[cfg(unix)]
     let full = w.at().join(FILE);
+    #[cfg(unix)]
     fs::set_permissions(&full, fs::Permissions::from_mode(0o750)).unwrap();
     let index = w.index();
     let patch = w.patch(false);
@@ -486,10 +508,12 @@ fn a_hunk_is_edited_and_brought_back() {
     let gone = retype(&w, "@@ -9", "twelve", "zwölf\n\n\tand more").unwrap();
     same(&w.file(), "1\n2\nthree\n4\n5\n6\n7\n8\n9\n10\n11\nzwölf\n\n\tand more\n13\n".as_bytes());
     same(&w.index(), &index);
+    #[cfg(unix)]
     assert_eq!(fs::metadata(&full).unwrap().permissions().mode() & 0o777, 0o750);
     assert_eq!(w.repo.snapshots().unwrap().len(), 1);
     w.repo.undo_discard(&gone).unwrap();
     same(&w.file(), new);
+    #[cfg(unix)]
     assert_eq!(fs::metadata(&full).unwrap().permissions().mode() & 0o777, 0o750);
 
     // Lines go too, all of them if somebody wants that.
@@ -530,11 +554,14 @@ fn editing_refuses_a_file_that_changed_anywhere() {
 
     let w = World::new(b"a\n", b"b\n");
     assert!(matches!(retype(&w, "@@", "b", "b"), Err(GitError::InvalidInput(_))));
-    let patch = w.patch(false);
-    fs::remove_file(w.at().join(FILE)).unwrap();
-    std::os::unix::fs::symlink("other.txt", w.at().join(FILE)).unwrap();
-    assert!(w.repo.edit_hunk(FILE, &patch, 4, "x").is_err());
-    same(&fs::read(w.at().join("other.txt")).unwrap(), b"other\n");
+    #[cfg(unix)]
+    {
+        let patch = w.patch(false);
+        fs::remove_file(w.at().join(FILE)).unwrap();
+        std::os::unix::fs::symlink("other.txt", w.at().join(FILE)).unwrap();
+        assert!(w.repo.edit_hunk(FILE, &patch, 4, "x").is_err());
+        same(&fs::read(w.at().join("other.txt")).unwrap(), b"other\n");
+    }
 }
 
 #[test]

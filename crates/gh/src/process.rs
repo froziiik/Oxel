@@ -108,7 +108,10 @@ pub(crate) fn start(
     // Some commands start git, which a short `PATH` may not have.
     let mut path: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     path.extend(program.parent().map(Path::to_path_buf));
-    path.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(Into::into));
+    // On Windows these would be folders of the drive, which anybody can make.
+    if cfg!(unix) {
+        path.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(Into::into));
+    }
     if let Ok(path) = std::env::join_paths(path) {
         command.env("PATH", path);
     }

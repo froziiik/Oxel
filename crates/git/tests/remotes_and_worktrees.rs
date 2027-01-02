@@ -29,7 +29,7 @@ fn commit(dir: &Path, file: &str, text: &str) {
 /// `server.git` with `main` and `feature`, `other` that somebody else works in, and `clone`.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "--bare", "-b", "main", "server.git"]);
     git(&root, &["clone", "-q", "server.git", "other"]);
     let other = root.join("other");
@@ -38,6 +38,7 @@ fn world() -> World {
     git(&other, &["push", "-q", "origin", "main", "main:feature"]);
     git(&root, &["clone", "-q", "server.git", "clone"]);
     let clone = root.join("clone");
+    git(&clone, &["config", "core.autocrlf", "false"]);
     git(&clone, &["config", "user.name", "Test"]);
     git(&clone, &["config", "user.email", "test@oxel.dev"]);
     World { repo: Repo::open(&clone).unwrap(), root, _dir: dir }
@@ -228,6 +229,7 @@ fn fetching_quietly_moves_only_branches_of_remotes() {
     assert_eq!((feature.ahead, feature.behind), (0, 1), "a branch that isn't checked out says so too");
 }
 
+#[cfg(unix)]
 #[test]
 fn fetching_quietly_never_asks() {
     let world = world();
@@ -266,7 +268,8 @@ fn fetching_quietly_never_asks() {
 fn worktrees_from_branches() {
     let world = world();
     let repo = &world.repo;
-    let (one, two) = (world.root.join("one\nline"), world.root.join("two"));
+    let first_name = if cfg!(unix) { "one\nline" } else { "one space" };
+    let (one, two) = (world.root.join(first_name), world.root.join("two"));
     repo.add_worktree(&one, &WorktreeFrom::Branch("feature".into())).unwrap();
     let start = Some("origin/main".into());
     repo.add_worktree(&two, &WorktreeFrom::NewBranch { name: "idea".into(), start }).unwrap();

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -110,6 +110,16 @@ pub struct FakeGitHub {
     address: SocketAddr,
     accepting: Option<JoinHandle<()>>,
     url: String,
+}
+
+/// A port with nobody on it, for a server that comes later. The system hands out those above 32768 by itself, so
+/// one of them could soon belong to another test's server. Tests that start together have ids close to each other,
+/// so each process has twenty ports of its own.
+pub fn quiet_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = 12_000 + (std::process::id() % 1_000) as u16 * 20;
+    let mut ports = (0..20).map(|_| first + NEXT.fetch_add(1, Ordering::Relaxed) % 20);
+    ports.find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok()).expect("a free port")
 }
 
 impl FakeGitHub {

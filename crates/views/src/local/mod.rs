@@ -22,6 +22,7 @@ mod gone;
 mod graph_look;
 mod here;
 mod history;
+mod lfs;
 mod maintain;
 mod make_patch;
 mod memory;
@@ -108,7 +109,7 @@ pub(crate) fn fixed_keys() -> Vec<crate::keys::Key> {
         key("2", Tab2, nav, "History tab", s),
         key("3", Tab3, nav, "Branches tab", s),
         key("4", Tab4, nav, "Stashes tab", s),
-        key("5", Tab5, nav, "This Mac tab", s),
+        key("5", Tab5, nav, ui::mac!("This Mac tab"), s),
         key("j", MoveNext, nav, "Next", s),
         key("down", MoveNext, nav, "Next", s),
         key("k", MovePrev, nav, "Previous", s),
@@ -165,6 +166,7 @@ pub(crate) enum BusyOp {
     Edit,
     Upkeep,
     Submodule,
+    Lfs,
     Patch,
 }
 
@@ -197,6 +199,7 @@ struct RepoSnapshot {
     assumed: Vec<String>,
     worktrees: Vec<Worktree>,
     submodules: Vec<git::Submodule>,
+    uses_lfs: bool,
     snapshots: Vec<Snapshot>,
     last_undo: Option<UndoEntry>,
 }
@@ -222,6 +225,7 @@ pub struct LocalPage {
     pub(crate) worktrees: Vec<Worktree>,
     positions: positions::Positions,
     submodules: submodules::Submodules,
+    lfs: lfs::LfsState,
     pub(crate) tree_facts: Vec<worktrees::TreeFacts>,
     reading_trees: Option<Task<()>>,
     pub(crate) gone: gone::LastGone,
@@ -302,6 +306,7 @@ impl LocalPage {
         let history = history::HistoryState::new(window, cx);
         let bisect = bisect::BisectState::new(window, cx);
         let refs = refs::RefsState::new(window, cx);
+        let lfs = lfs::LfsState::new(window, cx);
         let mut this = Self {
             stack_ready: false,
             resolution: None,
@@ -322,6 +327,7 @@ impl LocalPage {
             worktrees: vec![],
             positions: Default::default(),
             submodules: Default::default(),
+            lfs,
             tree_facts: vec![],
             reading_trees: None,
             gone: gone::LastGone::default(),
@@ -419,6 +425,7 @@ impl LocalPage {
             let assumed = repo.assumed_unchanged().unwrap_or_default();
             let worktrees = repo.worktrees().unwrap_or_default();
             let submodules = repo.submodules().unwrap_or_default();
+            let uses_lfs = repo.uses_lfs_hint();
             let snapshots = repo.snapshots().unwrap_or_default();
             let last_undo = repo.undo_log().ok().and_then(|v| v.into_iter().last());
             Ok::<_, GitError>(RepoSnapshot {
@@ -436,6 +443,7 @@ impl LocalPage {
                 assumed,
                 worktrees,
                 submodules,
+                uses_lfs,
                 snapshots,
                 last_undo,
             })
@@ -477,8 +485,12 @@ impl LocalPage {
                         this.assumed = snap.assumed;
                         this.worktrees = snap.worktrees;
                         this.submodules.list = snap.submodules;
+                        let newly_lfs = !this.lfs.hint && snap.uses_lfs;
+                        this.lfs.hint = snap.uses_lfs;
                         if this.tab == LocalTab::Branches {
                             this.read_refs_tab(cx);
+                        } else if newly_lfs {
+                            this.read_lfs(cx);
                         }
                         this.snapshots = snap.snapshots;
                         this.last_seen_undo = snap.last_undo;
@@ -594,14 +606,18 @@ impl LocalPage {
         cx.spawn(async move |this, cx| {
             let (res, new_undo) = work.await;
             let _ = this.update(cx, |this, cx| {
-                if res.is_ok() && matches!(this.busy, Some(BusyOp::Here | BusyOp::Upkeep)) {
+                if res.is_ok() && matches!(this.busy, Some(BusyOp::Here | BusyOp::Upkeep | BusyOp::Lfs)) {
                     this.here.reload();
                 }
+                let was_lfs = this.busy == Some(BusyOp::Lfs);
                 if this.busy == Some(BusyOp::Tag) {
                     this.finish_tag_op(res.is_ok());
                 }
                 this.busy = None;
                 this.progress = None;
+                if was_lfs && this.lfs.status.is_some() {
+                    this.read_lfs(cx);
+                }
                 match res {
                     Ok(()) => {
                         if may_move_branch && new_undo.is_some() && new_undo != prev_undo {
@@ -668,11 +684,15 @@ impl LocalPage {
         cx.spawn(async move |this, cx| {
             let (res, new_undo) = work.await;
             let _ = this.update(cx, |this, cx| {
-                if res.is_ok() && this.busy == Some(BusyOp::Here) {
+                if res.is_ok() && matches!(this.busy, Some(BusyOp::Here | BusyOp::Lfs)) {
                     this.here.reload();
                 }
+                let was_lfs = this.busy == Some(BusyOp::Lfs);
                 this.busy = None;
                 this.progress = None;
+                if was_lfs && this.lfs.status.is_some() {
+                    this.read_lfs(cx);
+                }
                 let next = this.after_push.take();
                 match res {
                     Ok(()) => {
@@ -888,8 +908,8 @@ impl LocalPage {
             self.here.reload();
         }
         self.tab = tab;
-        if tab == LocalTab::Branches && self.refs.sub == refs::RefsSubTab::Positions {
-            self.read_positions(cx);
+        if tab == LocalTab::Branches {
+            self.read_refs_tab(cx);
         }
         self.branch_picker_open = false;
         self.focus.clone().focus(window, cx);
@@ -1486,7 +1506,7 @@ impl LocalPage {
             .child(tab_btn("local-tab-history", LocalTab::History, Octicon::GitCommit, "History", None))
             .child(tab_btn("local-tab-branches", LocalTab::Branches, Octicon::GitBranch, "Branches", None))
             .child(tab_btn("local-tab-stashes", LocalTab::Stashes, Octicon::Archive, "Stashes", Some(stashes_count)))
-            .child(tab_btn("local-tab-here", LocalTab::Here, Octicon::DeviceDesktop, "This Mac", None))
+            .child(tab_btn("local-tab-here", LocalTab::Here, Octicon::DeviceDesktop, ui::mac!("This Mac"), None))
     }
 }
 
@@ -1629,6 +1649,7 @@ impl Render for LocalPage {
             .children(self.render_undo_banner(cx))
             .children(self.render_gone_banner(cx))
             .children(self.render_left_behind(cx))
+            .children(self.render_lfs_notice(cx))
             .child(div().flex_1().min_h_0().w_full().child(body))
             .children(self.render_branch_picker(cx))
     }

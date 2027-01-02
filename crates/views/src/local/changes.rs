@@ -1212,7 +1212,27 @@ impl LocalPage {
                         .into_any_element()
                 };
 
-                vstack(0.).flex_1().min_w_0().h_full().child(diff_header).child(diff_body).into_any_element()
+                let lfs_note = self.changes.diff.as_deref().and_then(super::lfs::lfs_diff_note).map(|text| {
+                    hstack(6.)
+                        .px(px(16.))
+                        .py(px(6.))
+                        .bg(color(p.bg_accent_muted))
+                        .border_b_1()
+                        .border_color(color(p.border_accent_muted))
+                        .text_size(px(12.))
+                        .text_color(color(p.fg_muted))
+                        .child(octicon(Octicon::Database, p.fg_accent).size(px(13.)))
+                        .child(text)
+                });
+
+                vstack(0.)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(diff_header)
+                    .children(lfs_note)
+                    .child(diff_body)
+                    .into_any_element()
             }
         };
 

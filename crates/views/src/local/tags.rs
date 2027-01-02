@@ -62,7 +62,7 @@ fn can_sign_tag(has_key: bool, has_message: bool) -> bool {
 
 fn sign_tooltip(has_key: bool, has_message: bool) -> Option<&'static str> {
     if !has_key {
-        Some("Set up signing under This Mac first")
+        Some(ui::mac!("Set up signing under This Mac first"))
     } else if !has_message {
         Some("Add a message to sign a tag")
     } else {
@@ -614,8 +614,8 @@ mod tests {
         assert!(!can_sign_tag(true, false));
         assert!(can_sign_tag(true, true));
 
-        assert_eq!(sign_tooltip(false, false), Some("Set up signing under This Mac first"));
-        assert_eq!(sign_tooltip(false, true), Some("Set up signing under This Mac first"));
+        assert_eq!(sign_tooltip(false, false), Some(ui::mac!("Set up signing under This Mac first")));
+        assert_eq!(sign_tooltip(false, true), Some(ui::mac!("Set up signing under This Mac first")));
         assert_eq!(sign_tooltip(true, false), Some("Add a message to sign a tag"));
         assert_eq!(sign_tooltip(true, true), None);
     }

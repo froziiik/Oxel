@@ -2,7 +2,8 @@
 use super::{Requests, fate, install, permission, refused_scope, repository, tidy};
 use crate::{
     Gap, Page, Route,
-    bits::{heading, hstack, leads_to, page_column, page_room, subheading, tag, vstack},
+    bits::{has_profile, heading, hstack, leads_to, page_column, page_room, subheading, tag, vstack},
+    cards::{self, Subject},
     content::{Draw, Fold, OnFold},
     hub, outside, refused,
 };
@@ -217,6 +218,11 @@ impl PackagePage {
         let owner = leads_to(div().id("owner"), self.account, Route::profile(&self.login))
             .text_color(color(colors.fg_link))
             .child(self.login.clone());
+        let owner = if has_profile(&self.login) {
+            cards::pointed(owner, self.account, Subject::Person { login: self.login.clone() })
+        } else {
+            owner
+        };
         let mut head = vstack(14.)
             .py(px(20.))
             .child(hstack(8.).flex_wrap().child(heading(p.name.clone())).child(p.package_type.name()).child(tag(

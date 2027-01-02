@@ -18,7 +18,7 @@ use store::{OutboxState, Store};
 use sync::{
     Action, Config, Engine, Priority, code,
     releases::{NewFile, ReleaseChange, Save},
-    transfers::{Direction, Origin, Stage, Transfer, Wanted},
+    transfers::{Direction, Stage, Transfer, Wanted},
 };
 use testkit::FakeGitHub;
 
@@ -437,8 +437,12 @@ fn downloads_are_checked_and_can_be_canceled() {
     assert!(std::fs::read_to_string(folder.join("SECURITY.md")).unwrap().starts_with("# Security"));
 }
 
+// The stand-in for `gh` is a shell script.
+#[cfg(unix)]
 #[test]
 fn gh_says_who_built_a_file() {
+    use sync::transfers::Origin;
+
     let world = World::new();
     let id = world.engine().download(1, Wanted::code(REPO, "v1.4.0", true));
     let now = || world.engine().transfers().into_iter().find(|t| t.id == id).unwrap();

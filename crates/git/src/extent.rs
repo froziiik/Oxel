@@ -1,7 +1,7 @@
 //! Clones that hold only a part: without history, without the contents of files, or only some folders.
 
 use crate::remote::Progress;
-use crate::run::{run_git_progress, validate_name};
+use crate::run::{run_git_progress_env, validate_name};
 use crate::{GitError, Repo, Result};
 use gix::ObjectId;
 use std::ffi::OsString;
@@ -16,6 +16,8 @@ pub struct CloneOptions {
     pub no_contents: bool,
     /// Only these folders, and the files beside them on the way there. Empty for all.
     pub folders: Vec<String>,
+    /// Keep Git LFS files as pointers during clone (`GIT_LFS_SKIP_SMUDGE=1`).
+    pub skip_lfs: bool,
 }
 
 /// What a clone holds.
@@ -53,7 +55,11 @@ impl Repo {
             args.push("--sparse".into());
         }
         args.extend(["--".into(), url.into(), target.as_os_str().to_os_string()]);
-        run_git_progress(parent, args, progress)?;
+        let mut env = Vec::new();
+        if options.skip_lfs {
+            env.push(("GIT_LFS_SKIP_SMUDGE", OsString::from("1")));
+        }
+        run_git_progress_env(parent, args, &env, progress)?;
         let repo = Self::open(target)?;
         if !folders.is_empty() {
             repo.set_folders(&folders)?;

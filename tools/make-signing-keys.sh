@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes the two secrets of a release, once for all versions, in a new folder that only you can read:
-# - certificate.p12: our own certificate for signing the Mac app. Gatekeeper doesn't know it, but the Keychain takes
-#   every version signed with it for the same app.
+# - certificate.p12: our own certificate for signing the Mac app. Gatekeeper doesn't know it, so every release still
+#   keeps the same Designated Requirement, while self_update hands Keychain items to the new build's cdhash before swap.
 # - update-key.pem: signs SHA256SUMS. Oxel only installs updates with that signature. Its public half is assets/update-key.pub.
 # Usage: tools/make-signing-keys.sh FOLDER. With --upload FOLDER it puts them into the repository's secrets for CI.
 # Keep a backup. Without them, installed copies can't update themselves any more.

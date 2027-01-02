@@ -124,18 +124,39 @@ fn accounts(service: &str) -> Result<Vec<u64>, VaultError> {
     }
 }
 
+fn load_migrating(service: &str, legacy: &str, account: u64) -> Result<Option<Tokens>, VaultError> {
+    if let Some(tokens) = load(service, account)? {
+        return Ok(Some(tokens));
+    }
+    let Some(tokens) = load(legacy, account)? else { return Ok(None) };
+    if save(service, account, &tokens).is_ok() {
+        let _ = delete(legacy, account);
+    }
+    Ok(Some(tokens))
+}
+
 impl Vault for SystemVault {
     fn load(&self, account: u64) -> Result<Option<Tokens>, VaultError> {
-        load(SERVICE, account)
+        load_migrating(SERVICE, LEGACY_SERVICE, account)
     }
     fn save(&self, account: u64, tokens: &Tokens) -> Result<(), VaultError> {
-        save(SERVICE, account, tokens)
+        save(SERVICE, account, tokens)?;
+        let _ = delete(LEGACY_SERVICE, account);
+        Ok(())
     }
     fn delete(&self, account: u64) -> Result<(), VaultError> {
-        delete(SERVICE, account)
+        delete(SERVICE, account)?;
+        delete(LEGACY_SERVICE, account)
     }
     fn accounts(&self) -> Result<Vec<u64>, VaultError> {
-        accounts(SERVICE)
+        let mut found = accounts(SERVICE)?;
+        found.extend(accounts(LEGACY_SERVICE)?);
+        found.sort_unstable();
+        found.dedup();
+        Ok(found)
+    }
+    fn is_system(&self) -> bool {
+        true
     }
 }
 
@@ -156,4 +177,17 @@ fn a_sign_in_is_kept_replaced_and_deleted() {
     assert!(accounts(service).unwrap().is_empty());
     tokens.access = "x".repeat(3000);
     assert!(save(service, 7, &tokens).is_err());
+}
+
+#[test]
+fn legacy_service_sign_in_is_migrated_on_load() {
+    let (current, legacy) = ("dev.oxel.test.new", "dev.oxel.test.old");
+    let _ = delete(current, 9);
+    let _ = delete(legacy, 9);
+    let tokens = Tokens { access: "migrated".into(), refresh: None, expires_at: Some(5), scopes: "repo".into() };
+    save(legacy, 9, &tokens).unwrap();
+    assert_eq!(load_migrating(current, legacy, 9).unwrap().unwrap().access, "migrated");
+    assert_eq!(load(current, 9).unwrap().unwrap().access, "migrated");
+    assert!(load(legacy, 9).unwrap().is_none());
+    delete(current, 9).unwrap();
 }

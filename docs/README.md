@@ -13,7 +13,7 @@ For everyone who works on the code, people and coding agents. Read what the task
 
 ## In one minute
 
-- Oxel is a native desktop app for GitHub, in Rust with GPUI. It runs on macOS, with experimental builds for [Windows and Linux](../README.md#platforms). No webview, no server.
+- Oxel is a native desktop app for GitHub, in Rust with GPUI. It runs on [macOS, Windows and Linux](../README.md#platforms). No webview, no server.
 - **Pages never touch the network.** They read a local store and ask a sync engine to fill it.
 - To read: `engine.want(account, want, priority, max_age)`, then wait for `Change::Page`.
 - After a change that didn't go through the outbox: `engine.renew(account, want)`. `want` skips a page that is on its way, whose answer may be from before the change.

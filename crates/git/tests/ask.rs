@@ -4,7 +4,9 @@ use git::{GitError, Repo, Stop};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 use tempfile::TempDir;
 
 const LONG: Duration = Duration::from_secs(20);
@@ -25,7 +27,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// `a.txt` is staged as "two" and is "three" on disk. `b.txt` is changed and not staged.
 fn world() -> World {
     let dir = TempDir::new().unwrap();
-    let work = dir.path().canonicalize().unwrap();
+    let work = dunce::canonicalize(dir.path()).unwrap();
     git(&work, &["init", "-qb", "main"]);
     for (key, value) in [("user.name", "Ann"), ("user.email", "ann@oxel.dev"), ("commit.gpgsign", "false")] {
         git(&work, &["config", key, value]);
@@ -54,6 +56,7 @@ fn refusal(res: git::Result<Option<String>>) -> String {
     }
 }
 
+#[cfg(unix)]
 fn running(w: &World, file: &str) -> bool {
     let pid = fs::read_to_string(w.work.join(".git").join(file)).unwrap();
     Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success()
@@ -111,6 +114,7 @@ fn a_big_diff_that_is_not_read_does_no_harm() {
     assert_eq!(ask(&w, "echo Short").unwrap().unwrap(), "Short");
 }
 
+#[cfg(unix)]
 #[test]
 fn stopping_and_the_limit_end_everything() {
     let w = world();
@@ -135,6 +139,7 @@ fn stopping_and_the_limit_end_everything() {
     assert!(start.elapsed() < Duration::from_secs(30));
 }
 
+#[cfg(unix)]
 #[test]
 fn what_it_leaves_running_ends_and_the_message_stays() {
     let w = world();
