@@ -772,8 +772,17 @@ fn extra_search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Scoop is a PowerShell script, and the `scoop.cmd` beside it is what other programs can start.
+fn file_name(binary: &str, windows: bool) -> String {
+    match binary {
+        _ if !windows => binary.to_string(),
+        "scoop" => "scoop.cmd".into(),
+        _ => format!("{binary}.exe"),
+    }
+}
+
 fn candidate_paths(binary: &str, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let name = if cfg!(windows) { format!("{binary}.exe") } else { binary.to_string() };
+    let name = file_name(binary, cfg!(windows));
     let mut out: Vec<PathBuf> = extra_dirs.iter().map(|d| d.join(&name)).collect();
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
@@ -1028,6 +1037,37 @@ mod tests {
         for folder in [r"Git\cmd", "Git LFS", "GitHub CLI"] {
             assert!(dirs.contains(&programs.join(folder)), "{folder}");
         }
+    }
+
+    #[test]
+    fn scoop_is_a_script_and_other_programs_are_not() {
+        assert_eq!(file_name("scoop", true), "scoop.cmd");
+        assert_eq!(file_name("winget", true), "winget.exe");
+        assert_eq!(file_name("choco", true), "choco.exe");
+        assert_eq!(file_name("brew", false), "brew");
+    }
+
+    /// The same files that Scoop's installer leaves, with a stand-in for what they start.
+    #[cfg(windows)]
+    #[test]
+    fn scoop_is_found_and_installs_through_its_script() {
+        let shims = tempfile::Builder::new().prefix("scoop shims").tempdir().unwrap();
+        for script in ["scoop", "scoop.ps1"] {
+            std::fs::write(shims.path().join(script), "").unwrap();
+        }
+        let dirs = [shims.path().to_path_buf()];
+        let script = shims.path().join("scoop.cmd");
+        std::fs::write(&script, "@echo off\r\necho got %*\r\nexit /b 0\r\n").unwrap();
+
+        let path = find_binary(PackageManagerKind::Scoop.binary(), &dirs).unwrap();
+        assert_eq!(path, script);
+        let args = PackageManagerKind::Scoop.direct_args(Tool::GitLfs);
+        let out = run_capped(&path, &args, None, PROBE_TIMEOUT, PROBE_CAP_BYTES).unwrap();
+        assert!(out.success, "{}", out.stderr);
+        assert_eq!(out.stdout.trim(), "got install git-lfs");
+
+        std::fs::write(&script, "@exit /b 1\r\n").unwrap();
+        assert!(!run_capped(&path, &args, None, PROBE_TIMEOUT, PROBE_CAP_BYTES).unwrap().success);
     }
 
     #[gpui_kit::test]
