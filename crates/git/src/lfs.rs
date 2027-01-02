@@ -920,9 +920,13 @@ pub(crate) fn parse_lock_json(text: &str, fallback_path: &str) -> Result<LfsLock
             ours: true,
         });
     }
-    let raw: RawLock =
-        serde_json::from_str(trimmed).map_err(|e| GitError::Gix(format!("invalid lfs lock json: {e}")))?;
-    let mut lock = raw.into_lock(true);
+    // A list since Git LFS can lock several files at once, and a single lock before.
+    let raw = if trimmed.starts_with('[') {
+        serde_json::from_str::<Vec<RawLock>>(trimmed).map(|locks| locks.into_iter().next().unwrap_or_default())
+    } else {
+        serde_json::from_str::<RawLock>(trimmed)
+    };
+    let mut lock = raw.map_err(|e| GitError::Gix(format!("invalid lfs lock json: {e}")))?.into_lock(true);
     if lock.path.is_empty() {
         lock.path = fallback_path.to_owned();
     }
@@ -1029,6 +1033,16 @@ plain.txt text=auto
     }
 
     #[test]
+    fn a_new_lock_is_read_from_a_list_and_from_a_single_one() {
+        let one = r#"{"id":"1","path":"a.bin","owner":{"name":"ann"},"locked_at":"2026-01-01T00:00:00Z"}"#;
+        for text in [one.to_owned(), format!("[{one}]\n")] {
+            let lock = parse_lock_json(&text, "a.bin").unwrap();
+            assert!(lock.ours && lock.id == "1" && lock.owner == "ann", "{text}");
+        }
+        assert_eq!(parse_lock_json("[]", "a.bin").unwrap().path, "a.bin");
+    }
+
+    #[test]
     fn parses_git_lfs_progress_lines() {
         let p = parse_lfs_progress("Downloading LFS objects:  42% (5/12), 14 MB | 3.2 MB/s").unwrap();
         assert_eq!(p.phase, "Downloading LFS objects");
@@ -1131,7 +1145,7 @@ case "$cmd" in
     ;;
   lock)
     if [ "$3" = refused.bin ]; then echo "already locked" >&2; exit 1; fi
-    echo '{{"id":"12","path":"model.bin","owner":{{"name":"ann"}},"locked_at":"2026-01-01T00:00:00Z"}}'
+    echo '[{{"id":"12","path":"model.bin","owner":{{"name":"ann"}},"locked_at":"2026-01-01T00:00:00Z"}}]'
     ;;
   unlock)
     exit 0
