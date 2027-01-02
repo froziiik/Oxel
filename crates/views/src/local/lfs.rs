@@ -289,7 +289,7 @@ impl LocalPage {
     }
 
     pub(super) fn track_file_with_lfs(&mut self, path: String, cx: &mut Context<Self>) {
-        self.run_mutation(BusyOp::Lfs, false, move |repo| repo.lfs_track(&path, false), cx);
+        self.run_mutation(BusyOp::Lfs, false, move |repo| repo.lfs_track_file(&path), cx);
     }
 
     fn check_lfs_locks(&mut self, cx: &mut Context<Self>) {

@@ -233,8 +233,16 @@ fn a_local_lfs_remote_transfers_real_objects_and_keeps_unpushed_content() {
     assert!(!copy.lfs_fetch(None, None, false, &stopped, &mut |_| {}).unwrap());
     assert!(copy.lfs_fetch(Some("origin"), None, false, &stop, &mut |_| {}).unwrap());
     assert_eq!(fs::read(copy.path().join(name)).unwrap(), pointer);
-    assert!(copy.lfs_checkout(&[], &stop, &mut |_| {}).unwrap());
+    assert!(copy.lfs_checkout(&[name], &stop, &mut |_| {}).unwrap());
     assert_eq!(fs::read(copy.path().join(name)).unwrap(), data);
+    assert!(fs::read(copy.path().join("other.bin")).unwrap().starts_with(b"version "));
+    assert!(copy.lfs_checkout(&[], &stop, &mut |_| {}).unwrap());
+    assert_eq!(fs::read(copy.path().join("other.bin")).unwrap(), b"other\0bytes");
+    copy.lfs_track_file("new [2].dat").unwrap();
+    assert!(git(copy.path(), &["check-attr", "filter", "--", "new [2].dat"]).ends_with("filter: lfs"));
+    let single = clone("single");
+    assert!(single.lfs_pull(Some("origin"), Some(name), &stop, &mut |_| {}).unwrap());
+    assert_eq!(fs::read(single.path().join(name)).unwrap(), data);
     let pulled = clone("pulled");
     assert!(pulled.lfs_pull(Some("origin"), None, &stop, &mut |_| {}).unwrap());
     assert_eq!(fs::read(pulled.path().join(name)).unwrap(), data);

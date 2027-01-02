@@ -214,6 +214,12 @@ impl Repo {
         self.run_lfs_simple(env, args, "lfs track").map(drop)
     }
 
+    /// Tracks the one file at `path`, whose name may hold characters that mean something in a pattern.
+    pub fn lfs_track_file(&self, path: &str) -> Result<()> {
+        validate_lfs_path(path)?;
+        self.run_lfs_simple(&LfsEnv::System, ["lfs", "track", "--filename", "--", path], "lfs track").map(drop)
+    }
+
     /// Removes a rule from the `.gitattributes` file that it is in. `git lfs untrack` only knows the one in the current
     /// folder, and doesn't find rules with an escaped character there.
     pub fn lfs_untrack(&self, rule: &LfsPattern) -> Result<()> {
@@ -315,8 +321,8 @@ impl Repo {
         if !paths.is_empty() {
             args.push("--".into());
             for path in paths {
-                validate_lfs_path(path)?;
-                args.push((*path).to_owned());
+                // Git LFS takes these for patterns too.
+                args.push(escape_pattern(path)?);
             }
         }
         self.run_lfs_watched(env, &args, "lfs checkout", stop, heard)
@@ -665,18 +671,25 @@ fn validate_lfs_path(path: &str) -> Result<()> {
 
 /// Escapes glob metacharacters for `git lfs pull/fetch --include=<path>`.
 fn escape_include_path(path: &str) -> Result<String> {
-    validate_lfs_path(path)?;
     if path.contains(',') {
         return Err(GitError::InvalidInput(
             "Files with commas in their name cannot be fetched individually. Pull all Git LFS files instead.".into(),
         ));
     }
+    escape_pattern(path)
+}
+
+/// A pattern for the file at `path`.
+fn escape_pattern(path: &str) -> Result<String> {
+    validate_lfs_path(path)?;
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
-        if matches!(c, '*' | '?' | '[' | ']') {
-            out.push('\\');
+        match c {
+            // A backslash would be the start of a folder there. Any one character is close enough.
+            '[' | ']' if cfg!(windows) => out.push('?'),
+            '*' | '?' | '[' | ']' => out.extend(['\\', c]),
+            _ => out.push(c),
         }
-        out.push(c);
     }
     Ok(out)
 }
@@ -1044,7 +1057,9 @@ plain.txt text=auto
 
         assert!(escape_include_path("-rf").is_err());
         assert!(escape_include_path("a,b.bin").is_err());
-        assert_eq!(escape_include_path("models/v[1]*.bin").unwrap(), r"models/v\[1\]\*.bin");
+        let escaped = if cfg!(windows) { r"models/v?1?\*.bin" } else { r"models/v\[1\]\*.bin" };
+        assert_eq!(escape_include_path("models/v[1]*.bin").unwrap(), escaped);
+        assert_eq!(escape_pattern("a,b.bin").unwrap(), "a,b.bin");
     }
 
     #[test]
