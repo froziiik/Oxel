@@ -159,7 +159,8 @@ impl Wiki {
         check_id(rev)?;
         let limit = format!("-{limit}");
         // Looking for renames would fetch every big file that ever was in the wiki.
-        let mut args = vec!["log", "-z", "--no-renames", "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%B", &*limit, rev, "--"];
+        let mut args = vec!["log", "-z", "--no-renames", "--no-show-signature"];
+        args.extend(["--format=%H%x1f%an%x1f%ae%x1f%at%x1f%B", &*limit, rev, "--"]);
         let path = path.map(exactly);
         args.extend(path.as_deref());
         let listed = self.git(args)?.stdout_string();

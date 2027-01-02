@@ -126,19 +126,27 @@ pub(super) fn lane_color(idx: usize, p: &ui::Palette) -> u32 {
     COLORS[idx % COLORS.len()](p)
 }
 
+/// The lines that a patch adds and removes. A removed `-- note` looks like the `---` above the changes.
+fn count_lines(patch: &str) -> (u64, u64) {
+    let (mut added, mut removed, mut in_changes) = (0, 0, false);
+    for line in patch.lines() {
+        match line.as_bytes().first() {
+            Some(b'@') => in_changes = true,
+            // A file that became a link has two parts.
+            Some(b'd') => in_changes = false,
+            Some(b'+') if in_changes => added += 1,
+            Some(b'-') if in_changes => removed += 1,
+            _ => {}
+        }
+    }
+    (added, removed)
+}
+
 pub(super) fn to_pull_files(changes: Vec<(FileChange, String)>) -> Vec<PullFile> {
     changes
         .into_iter()
         .map(|(fc, patch)| {
-            let mut additions = 0u64;
-            let mut deletions = 0u64;
-            for line in patch.lines() {
-                if line.starts_with('+') && !line.starts_with("+++") {
-                    additions += 1;
-                } else if line.starts_with('-') && !line.starts_with("---") {
-                    deletions += 1;
-                }
-            }
+            let (additions, deletions) = count_lines(&patch);
             let status = match fc.kind {
                 Kind::Added | Kind::Untracked => "added",
                 Kind::Deleted => "removed",
@@ -953,5 +961,19 @@ impl LocalPage {
         };
 
         vstack(0.).size_full().child(top_pane).child(detail_pane).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_lines;
+
+    #[test]
+    fn lines_that_look_like_a_header_count_too() {
+        let patch = "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,2 @@\n--- old note\n-select 1;\n+++ two;\n same\n";
+        assert_eq!(count_lines(patch), (1, 2));
+        let link = "diff --git a/l b/l\n--- a/l\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\ndiff --git a/l b/l\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+to\n\\ No newline at end of file\n";
+        assert_eq!(count_lines(link), (1, 1));
+        assert_eq!(count_lines(""), (0, 0));
     }
 }

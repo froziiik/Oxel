@@ -164,7 +164,8 @@ impl Repo {
             return Ok(Vec::new());
         }
         let ask = |author: Option<String>| -> Result<Vec<String>> {
-            let mut args = vec!["log".into(), "-z".into(), "--no-merges".into(), "--format=%B".into()];
+            let mut args =
+                ["log", "-z", "--no-show-signature", "--no-merges", "--format=%B"].map(String::from).to_vec();
             args.push(format!("-n{}", limit * 3));
             if let Some(author) = author {
                 args.extend(["--fixed-strings".into(), format!("--author=<{author}>")]);
@@ -203,7 +204,7 @@ impl Repo {
             return Ok(Vec::new());
         }
         let own = self.commit_as().map(|me| me.person.email.to_lowercase()).unwrap_or_default();
-        let out = self.git_read(["log", "-n2000", "--format=%aN%x00%aE"])?.stdout_string();
+        let out = self.git_read(["log", "-n2000", "--no-show-signature", "--format=%aN%x00%aE"])?.stdout_string();
         let mut found: HashMap<String, (usize, usize, Person)> = HashMap::new();
         for (at, line) in out.lines().enumerate() {
             let Some((name, email)) = line.split_once('\0') else { continue };

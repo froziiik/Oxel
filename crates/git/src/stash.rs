@@ -1,6 +1,6 @@
 use crate::pick::Pick;
 use crate::run::validate_name;
-use crate::{FileChange, GitError, Kind, Repo, Result};
+use crate::{Compared, FileChange, GitError, Kind, Repo, Result};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,25 +297,10 @@ impl Repo {
         Ok(oid)
     }
 
-    /// Unified diff of a stash entry (including untracked files when present).
-    pub fn stash_diff(&self, oid: &str) -> Result<String> {
-        self.stash_diff_with_context(oid, 3)
-    }
-
-    pub fn stash_diff_with_context(&self, oid: &str, context: u8) -> Result<String> {
-        let selector = self.stash_selector(oid)?;
-        let ctx = format!("-U{context}");
-        let out = self.git_read([
-            "stash",
-            "show",
-            "-p",
-            "--include-untracked",
-            "--no-ext-diff",
-            "--no-color",
-            &ctx,
-            &selector,
-        ])?;
-        Ok(out.stdout_string())
+    /// What a stash changes, with the files that were untracked.
+    pub fn stash_changes(&self, oid: &str, context: u8) -> Result<Vec<(FileChange, String)>> {
+        let base = Compared::Commit(format!("{oid}^1"));
+        self.compare_with_context(&base, &Compared::Stash(oid.into()), false, context)
     }
 }
 

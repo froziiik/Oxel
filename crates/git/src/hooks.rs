@@ -209,9 +209,10 @@ impl Repo {
             // Some of it may be what somebody wrote meanwhile.
             self.take_snapshot("before putting back files after a stopped hook")?;
             let source = format!("--source={}", before.files);
-            let mut args = vec!["--literal-pathspecs", "restore", &source, "--worktree", "--"];
-            args.extend(changed.iter().map(String::as_str));
-            self.write_files(&args)?;
+            let paths: Vec<&str> = changed.iter().map(String::as_str).collect();
+            crate::check_out::whatever_the_hook_says(|first| {
+                self.with_paths(&[first, &["restore", &source, "--worktree"]].concat(), &paths, &[])
+            })?;
         }
         Ok(changed)
     }

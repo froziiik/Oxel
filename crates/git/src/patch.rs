@@ -1,6 +1,7 @@
 use crate::run::validate_name;
 use crate::status::{Kind, parse_kind};
 use crate::{GitError, Repo, Result};
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 
@@ -119,7 +120,9 @@ impl Repo {
         let status_out = self.git_read(["diff", "--name-status", "-z", "-M", from, to])?;
         let changes = parse_name_status_z(&status_out.stdout);
         let ctx = format!("-U{context}");
-        let patch_out = self.git_read(["diff", "--no-ext-diff", "--no-color", &ctx, "-M", from, to])?;
+        // Git's own settings could show submodules and converted files without the part by which files are told apart.
+        let plain = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short"];
+        let patch_out = self.git_read([&plain[..], &[&ctx, "-M", from, to]].concat())?;
         Ok(pair_changes_with_patches(changes, &patch_out.stdout_string()))
     }
 
@@ -127,9 +130,14 @@ impl Repo {
         if paths.is_empty() {
             return Ok(());
         }
-        let mut args: Vec<&str> = vec!["--literal-pathspecs", "add", "--"];
-        args.extend_from_slice(paths);
-        self.git_write(args)?;
+        self.with_paths(&["add"], paths, &[])
+    }
+
+    /// Runs a command on files. Their names go in through stdin, since a command line has room for only some hundreds
+    /// of them on Windows and some thousands elsewhere.
+    pub(crate) fn with_paths(&self, args: &[&str], paths: &[&str], env: &[(&str, OsString)]) -> Result<()> {
+        let args = [&["--literal-pathspecs"], args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
+        self.git_write_env(args, env, Some(paths.join("\0").as_bytes()))?;
         Ok(())
     }
 
@@ -143,15 +151,11 @@ impl Repo {
             return Ok(());
         }
         if self.has_head_commit() {
-            let mut args: Vec<&str> = vec!["--literal-pathspecs", "reset", "-q", "HEAD", "--"];
-            args.extend_from_slice(paths);
-            self.git_write(args)?;
+            self.with_paths(&["reset", "-q", "HEAD"], paths, &[])
         } else {
-            let mut args: Vec<&str> = vec!["--literal-pathspecs", "rm", "--cached", "-q", "-r", "--"];
-            args.extend_from_slice(paths);
-            self.git_write(args)?;
+            // Without `-f`, git refuses files that changed since they were staged. The files on disk stay either way.
+            self.with_paths(&["rm", "--cached", "-q", "-r", "-f"], paths, &[])
         }
-        Ok(())
     }
 
     /// Files that are only tracked have nothing staged, so they stay as they are.
@@ -161,7 +165,7 @@ impl Repo {
         if self.has_head_commit() {
             self.git_write(["reset", "-q", "HEAD"])?;
         } else {
-            let _ = self.git_write(["rm", "--cached", "-q", "-r", "--", "."]);
+            self.git_write(["rm", "--cached", "-q", "-r", "-f", "--ignore-unmatch", "--", "."])?;
         }
         self.intend_to_add(&intended.split('\0').filter(|p| !p.is_empty()).collect::<Vec<_>>())
     }
@@ -205,12 +209,13 @@ pub(crate) fn parse_name_status_z(bytes: &[u8]) -> Vec<FileChange> {
 }
 
 fn pair_changes_with_patches(changes: Vec<FileChange>, full_patch: &str) -> Vec<(FileChange, String)> {
-    let chunks = split_diff_chunks(full_patch);
+    let mut chunks = split_diff_chunks(full_patch).into_iter();
     changes
         .into_iter()
-        .enumerate()
-        .map(|(i, change)| {
-            let patch = chunks.get(i).cloned().unwrap_or_default();
+        .map(|change| {
+            // A file that became a link, or the other way around, is one that went and one that came.
+            let parts = if change.kind == Kind::TypeChanged { 2 } else { 1 };
+            let patch = chunks.by_ref().take(parts).collect();
             (change, patch)
         })
         .collect()

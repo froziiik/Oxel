@@ -1,6 +1,6 @@
 //! Stashing some files or lines, taking only some files out, branches from stashes, and undoing a drop.
 
-use git::{GitError, Repo};
+use git::{GitError, Kind, Repo};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,6 +36,10 @@ impl World {
 
     fn newest(&self) -> git::Stash {
         self.repo.stashes().unwrap().remove(0)
+    }
+
+    fn shown(&self, oid: &str) -> String {
+        self.repo.stash_changes(oid, 3).unwrap().into_iter().map(|(_, patch)| patch).collect()
     }
 
     fn files(&self, oid: &str) -> Vec<String> {
@@ -89,7 +93,7 @@ fn chosen_files_go_and_the_others_stay() {
     assert_eq!(w.files(&stash.oid), ["b.txt", "gone.txt", "sub/new.txt"]);
     // What was staged is in it too, as git does it.
     assert_eq!(git(&w.work, &["show", &format!("{}^2:b.txt", stash.oid)]), "staged");
-    let diff = w.repo.stash_diff(&stash.oid).unwrap();
+    let diff = w.shown(&stash.oid);
     assert!(diff.contains("+on disk") && !diff.contains("mine") && !diff.contains("staged c"));
 
     w.repo.stash_apply(&stash.oid, true).unwrap();
@@ -97,6 +101,32 @@ fn chosen_files_go_and_the_others_stay() {
     assert_eq!(w.read("sub/new.txt").unwrap(), "new\n");
     assert_eq!(w.read("gone.txt"), None);
     assert_eq!(w.read("a.txt").unwrap(), "mine\n");
+}
+
+#[test]
+fn a_stash_shows_its_files_by_their_names() {
+    let w = world();
+    fs::create_dir(w.work.join("x b")).unwrap();
+    w.write("größe.txt", "one\n");
+    w.write("x b/y.txt", "one\n");
+    git(&w.work, &["add", "größe.txt", "x b/y.txt"]);
+    git(&w.work, &["commit", "-qm", "names", "--", "größe.txt", "x b/y.txt"]);
+    w.write("größe.txt", "two\n");
+    w.write("x b/y.txt", "two\n");
+    w.write("neu ä.txt", "new\n");
+    fs::remove_file(w.work.join("gone.txt")).unwrap();
+    // As git does it, which keeps new files apart.
+    git(&w.work, &["stash", "push", "-q", "-u", "--", "größe.txt", "x b/y.txt", "neu ä.txt", "gone.txt"]);
+    let changes = w.repo.stash_changes(&w.newest().oid, 3).unwrap();
+    let mut shown: Vec<_> = changes.iter().map(|(file, _)| (file.path.as_str(), file.kind)).collect();
+    shown.sort_by_key(|(path, _)| *path);
+    let expected = [
+        ("gone.txt", Kind::Deleted),
+        ("größe.txt", Kind::Modified),
+        ("neu ä.txt", Kind::Added),
+        ("x b/y.txt", Kind::Modified),
+    ];
+    assert_eq!(shown, expected);
 }
 
 #[test]
@@ -127,7 +157,7 @@ fn chosen_lines_go_and_the_others_stay() {
     w.repo.stash_lines(Some("nine"), "a.txt", &patch, &rows).unwrap();
     assert_eq!(w.read("a.txt").unwrap(), text.replace("2\n", "two\n"));
     let stash = w.newest();
-    let diff = w.repo.stash_diff(&stash.oid).unwrap();
+    let diff = w.shown(&stash.oid);
     assert!(diff.contains("+nine") && !diff.contains("two"));
     git(&w.work, &["commit", "-qam", "two"]);
     w.repo.stash_apply(&stash.oid, true).unwrap();

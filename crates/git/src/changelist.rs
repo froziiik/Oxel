@@ -113,10 +113,9 @@ impl Repo {
             }
             let staged = group.staged.iter().map(|path| (path, index.get(path)));
             self.git_write_env(["update-index", "-z", "--index-info"], env, Some(&index_info(staged, id_len)))?;
-            for part in group.whole.chunks(500) {
-                let mut args = vec!["--literal-pathspecs", "add", "-A", "--"];
-                args.extend(part.iter().map(String::as_str));
-                self.git_write_env(args, env, None)?;
+            if !group.whole.is_empty() {
+                let whole: Vec<&str> = group.whole.iter().map(String::as_str).collect();
+                self.with_paths(&["add", "-A"], &whole, env)?;
             }
             // It fails if a file differs from the index, which is normal here.
             let _ = self.git_write_env(["update-index", "-q", "--refresh"], env, None);

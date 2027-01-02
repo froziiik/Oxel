@@ -1,7 +1,6 @@
 //! Branches and tags, with remotes and worktrees beside them (under Branches tab) and Stashes (under Stashes tab).
 
 use git::Branch;
-use github::models::PullFile;
 use gpui_kit::{prelude::*, *};
 use ui::{
     ActiveLook, Button, ButtonVariant, ButtonVariants, Disableable, DropdownMenu, Input, InputEvent, InputState,
@@ -93,52 +92,6 @@ impl RefsState {
             selected_snapshot: false,
         }
     }
-}
-
-fn split_patch_to_pull_files(full_patch: &str) -> Vec<PullFile> {
-    let mut chunks = Vec::new();
-    let mut cur = String::new();
-    for line in full_patch.split_inclusive('\n') {
-        if line.starts_with("diff --git ") && !cur.is_empty() {
-            chunks.push(std::mem::take(&mut cur));
-        }
-        cur.push_str(line);
-    }
-    if !cur.is_empty() {
-        chunks.push(cur);
-    }
-    chunks
-        .into_iter()
-        .map(|patch| {
-            let filename = patch
-                .lines()
-                .next()
-                .and_then(|l| l.strip_prefix("diff --git "))
-                .and_then(|rest| rest.rsplit_once(" b/"))
-                .map(|(_, b)| b.to_owned())
-                .unwrap_or_else(|| "stash".into());
-            let mut additions = 0u64;
-            let mut deletions = 0u64;
-            for l in patch.lines() {
-                if l.starts_with('+') && !l.starts_with("+++") {
-                    additions += 1;
-                } else if l.starts_with('-') && !l.starts_with("---") {
-                    deletions += 1;
-                }
-            }
-            PullFile {
-                sha: String::new(),
-                filename,
-                previous_filename: None,
-                status: "modified".into(),
-                additions,
-                deletions,
-                changes: additions + deletions,
-                patch: Some(patch),
-                blob_url: String::new(),
-            }
-        })
-        .collect()
 }
 
 impl LocalPage {
@@ -306,7 +259,7 @@ impl LocalPage {
             if snapshot {
                 return Ok(to_pull_files(repo.diff_snapshot(&oid)?));
             }
-            Ok::<_, git::GitError>(split_patch_to_pull_files(&repo.stash_diff_with_context(&oid, context)?))
+            Ok::<_, git::GitError>(to_pull_files(repo.stash_changes(&oid, context)?))
         });
         cx.spawn(async move |this, cx| {
             let res = work.await;
