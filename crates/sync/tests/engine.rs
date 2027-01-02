@@ -357,6 +357,48 @@ fn artifacts_beyond_the_first_hundred_show_and_can_go() {
 }
 
 #[test]
+fn every_review_thread_and_viewed_file_is_read() {
+    let world = World::signed_in();
+    world.github.set("/notifications", json!([]));
+    let threads = |ids: std::ops::Range<u32>, next: Option<&str>| {
+        let nodes: Vec<Value> = ids.map(|n| json!({ "id": format!("T{n}"), "isResolved": true })).collect();
+        json!({ "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next }, "nodes": nodes })
+    };
+    let files = |ids: std::ops::Range<u32>, next: Option<&str>| {
+        let nodes: Vec<Value> =
+            ids.map(|n| json!({ "path": format!("{n}.rs"), "viewerViewedState": "VIEWED" })).collect();
+        json!({ "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next }, "nodes": nodes })
+    };
+    let first = json!({ "id": "PR", "reviewThreads": threads(0..100, Some("t1")), "files": files(0..100, Some("f1")) });
+    let second = json!({ "reviewThreads": threads(100..105, None), "files": files(100..200, Some("f2")) });
+    let third = json!({ "files": files(200..230, None) });
+    world.github.on_any(move |request| {
+        let sent: Value = serde_json::from_str(&request.body).ok()?;
+        let (query, with) = (sent["query"].as_str()?, &sent["variables"]);
+        let data = if query.contains("query PullExtra") {
+            json!({ "repository": { "pullRequest": first } })
+        } else if query.contains("query PullMore") && with["files"] == "f1" && with["threads"] == "t1" {
+            json!({ "node": second })
+        } else if query.contains("query PullMore") && with["files"] == "f2" && with["moreThreads"] == false {
+            json!({ "node": third })
+        } else {
+            return None;
+        };
+        Some((200, json!({ "data": data })))
+    });
+    let store = world.store();
+    let engine = world.engine(&store, |_| {});
+    until("the account", || engine.status(1).synced_at.is_some());
+    let want = sync::wants::pull_extra("o/r", 5);
+    engine.want(1, want.clone(), Priority::Now, 0);
+    let saved = || store.page_as::<github::graph::PullExtraAnswer>(1, &want.key()).unwrap();
+    until("the answer", || saved().is_some());
+    let pull = saved().unwrap().repository.unwrap().pull_request.unwrap();
+    assert_eq!(pull.review_threads.iter().filter(|t| t.is_resolved).count(), 105);
+    assert_eq!(pull.files.iter().filter(|f| f.viewer_viewed_state == "VIEWED").count(), 230);
+}
+
+#[test]
 fn the_token_never_goes_to_another_server() {
     let world = World::signed_in();
     world.github.set("/notifications", json!([]));

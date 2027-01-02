@@ -15,6 +15,7 @@ query PullExtra($owner: String!, $name: String!, $number: Int!) {
       reviewRequests(first: 50) { nodes { asCodeOwner requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }
       suggestedReviewers { isAuthor isCommenter reviewer { login avatarUrl } }
       reviewThreads(first: 100) {
+        pageInfo { hasNextPage endCursor }
         nodes { id isResolved isOutdated diffSide viewerCanResolve viewerCanUnresolve viewerCanReply comments(first: 1) { nodes { databaseId } } }
       }
       pending: reviews(states: PENDING, first: 1) {

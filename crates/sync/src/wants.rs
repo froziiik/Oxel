@@ -1,10 +1,14 @@
 //! The API answers behind each page of the app.
 
+use github::{ApiError, Client};
+use serde_json::{Value, json};
+
 use crate::Want;
 
 /// Everything a pull request page needs that REST doesn't have: what the user may do,
 /// which review threads are resolved, which files were viewed.
 const PULL: &str = include_str!("pull.graphql");
+const PULL_MORE: &str = include_str!("pull_more.graphql");
 
 pub fn pull(repo: &str, number: u64) -> Want {
     Want::rest(format!("/repos/{repo}/pulls/{number}"))
@@ -12,8 +16,43 @@ pub fn pull(repo: &str, number: u64) -> Want {
 
 pub fn pull_extra(repo: &str, number: u64) -> Want {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
-    let variables = serde_json::json!({ "owner": owner, "name": name, "number": number }).to_string();
-    Want::Graph { name: "PullExtra".into(), query: PULL.into(), variables }
+    let variables = json!({ "owner": owner, "name": name, "number": number }).to_string();
+    Want::Graph { name: PULL_EXTRA.into(), query: PULL.into(), variables }
+}
+
+pub(crate) const PULL_EXTRA: &str = "PullExtra";
+
+/// Reads the review threads and files after the first hundred into the answer for [`pull_extra`]. Without them,
+/// resolved threads would count as open, and viewed files as new.
+pub(crate) fn finish_pull_extra(client: &Client, answer: &mut Value) -> Result<(), ApiError> {
+    let Some(pull) = answer.pointer_mut("/repository/pullRequest") else { return Ok(()) };
+    // GitHub shows at most 3,000 files.
+    for _ in 1..30 {
+        let after = |list: &str| {
+            let info = &pull[list]["pageInfo"];
+            info["endCursor"].as_str().filter(|_| info["hasNextPage"] == true).map(String::from)
+        };
+        let (threads, files) = (after("reviewThreads"), after("files"));
+        if threads.is_none() && files.is_none() {
+            break;
+        }
+        let variables = json!({
+            "id": pull["id"], "threads": threads, "files": files,
+            "moreThreads": threads.is_some(), "moreFiles": files.is_some(),
+        });
+        let mut more: Value = client.graphql(PULL_MORE, variables)?;
+        for (list, asked) in [("reviewThreads", threads.is_some()), ("files", files.is_some())] {
+            if !asked {
+                continue;
+            }
+            let mut page = more["node"][list].take();
+            pull[list]["pageInfo"] = page["pageInfo"].take();
+            if let (Some(all), Some(new)) = (pull[list]["nodes"].as_array_mut(), page["nodes"].as_array_mut()) {
+                all.append(new);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Which reactions on these are the user's own. `nodes` are GraphQL ids. The answer is a list
@@ -23,14 +62,14 @@ pub fn my_reactions(repo: &str, number: u64, nodes: &[String]) -> Want {
         .chunks(100)
         .enumerate()
         .map(|(i, ids)| {
-            let ids = serde_json::json!(ids);
+            let ids = json!(ids);
             format!(
                 "n{i}: nodes(ids: {ids}) {{ id ... on Reactable {{ reactionGroups {{ content viewerHasReacted }} }} }} "
             )
         })
         .collect();
     // The ids stay out of the variables, so that there is one saved answer for each conversation.
-    let variables = serde_json::json!({ "repo": repo, "number": number }).to_string();
+    let variables = json!({ "repo": repo, "number": number }).to_string();
     Want::Graph { name: "MyReactions".into(), query: format!("query MyReactions {{ {lists}}}"), variables }
 }
 
@@ -177,7 +216,7 @@ pub fn issue_documents(repo: &str, number: u64) -> Want {
 
 fn issue_query(name: &str, query: &str, repo: &str, number: u64) -> Want {
     let (owner, repo) = repo.split_once('/').unwrap_or((repo, ""));
-    let variables = serde_json::json!({ "owner": owner, "name": repo, "number": number }).to_string();
+    let variables = json!({ "owner": owner, "name": repo, "number": number }).to_string();
     Want::Graph { name: name.into(), query: query.into(), variables }
 }
 

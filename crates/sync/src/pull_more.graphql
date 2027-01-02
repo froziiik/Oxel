@@ -1,0 +1,15 @@
+# The review threads and viewed files of a pull request that didn't fit into pull.graphql.
+query PullMore($id: ID!, $threads: String, $files: String, $moreThreads: Boolean!, $moreFiles: Boolean!) {
+  node(id: $id) {
+    ... on PullRequest {
+      reviewThreads(first: 100, after: $threads) @include(if: $moreThreads) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id isResolved isOutdated diffSide viewerCanResolve viewerCanUnresolve viewerCanReply comments(first: 1) { nodes { databaseId } } }
+      }
+      files(first: 100, after: $files) @include(if: $moreFiles) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path viewerViewedState }
+      }
+    }
+  }
+}

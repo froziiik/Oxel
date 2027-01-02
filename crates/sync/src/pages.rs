@@ -367,8 +367,11 @@ impl Inner {
             Want::Graph { .. } if job.priority == Priority::Background && !budgets.graphql.allows_background() => {
                 Ok(())
             }
-            Want::Graph { query, variables, .. } => {
-                let data: serde_json::Value = client.graphql(query, serde_json::from_str(variables)?)?;
+            Want::Graph { name, query, variables } => {
+                let mut data: serde_json::Value = client.graphql(query, serde_json::from_str(variables)?)?;
+                if name == wants::PULL_EXTRA {
+                    wants::finish_pull_extra(client, &mut data)?;
+                }
                 if self
                     .store
                     .page(job.account, &key)
