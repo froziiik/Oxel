@@ -210,7 +210,10 @@ impl Hub {
                             match &change {
                                 Change::Accounts => hub.reload_accounts(),
                                 Change::Page(account, key) => {
-                                    hub.parsed.get_mut().retain(|(a, k, _), _| a != account || k != key);
+                                    let page_of = |k: &str| {
+                                        k.strip_prefix(&**key).is_some_and(|n| n.is_empty() || n.starts_with('#'))
+                                    };
+                                    hub.parsed.get_mut().retain(|(a, k, _), _| a != account || !page_of(k));
                                     hub.review_changed(*account, key, cx);
                                     if let Some(repo) = crate::autolink::repo_of_key(key) {
                                         crate::autolink::ask(hub, *account, repo);
@@ -379,6 +382,13 @@ impl Hub {
             page
         };
         known.unwrap_or_else(read)?.downcast().ok()
+    }
+
+    /// The pages of a saved list, as far as they are here. Each is read once until the list changes.
+    pub fn saved_pages<T: DeserializeOwned + 'static>(&self, account: u64, list: &Want) -> Vec<Rc<T>> {
+        let key = list.key();
+        let page = |n: usize| if n == 1 { key.clone() } else { format!("{key}#{n}") };
+        (1..).map_while(|n| self.saved(account, &Want::One(page(n)))).collect()
     }
 
     /// Stars, counts and more of a repository, if they were fetched before.

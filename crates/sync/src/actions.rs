@@ -19,7 +19,7 @@ const LOG_BYTES: usize = 8 << 20;
 pub const RUNS_PER_PAGE: usize = 30;
 
 pub fn workflows(repo: &str) -> Want {
-    Want::One(format!("/repos/{repo}/actions/workflows?per_page=100"))
+    Want::rest(format!("/repos/{repo}/actions/workflows?per_page=100"))
 }
 
 /// Which runs to list. Empty fields don't filter.
@@ -87,7 +87,7 @@ pub fn annotations(repo: &str, job: u64) -> Want {
 }
 
 pub fn artifacts(repo: &str, run: u64) -> Want {
-    Want::One(format!("/repos/{repo}/actions/runs/{run}/artifacts?per_page=100"))
+    Want::rest(format!("/repos/{repo}/actions/runs/{run}/artifacts?per_page=100"))
 }
 
 /// The least used ones are the first that GitHub throws away, so the order is the last use.
@@ -113,7 +113,7 @@ pub fn concurrency_group(repo: &str, group: &str, ahead_of_run: u64) -> Want {
 }
 
 pub fn environments(repo: &str) -> Want {
-    Want::One(format!("/repos/{repo}/environments?per_page=100"))
+    Want::rest(format!("/repos/{repo}/environments?per_page=100"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,7 +184,7 @@ impl RunChange {
                     list.retain(|d| d["environment"]["id"].as_u64().is_none_or(|id| !environments.contains(&id)));
                 }
             }),
-            Self::DeleteArtifact { run, artifact } => pages.patch(&artifacts(repo, *run), |doc| {
+            Self::DeleteArtifact { run, artifact } => pages.patch_under(&artifacts(repo, *run).key(), |_, doc| {
                 if let Some(list) = doc["artifacts"].as_array_mut() {
                     list.retain(|a| a["id"].as_u64() != Some(*artifact));
                 }
@@ -209,7 +209,7 @@ impl RunChange {
                     list.retain(|c| c["id"].as_u64() != Some(*cache));
                 }
             }),
-            Self::Enable { workflow, on } => pages.patch(&workflows(repo), |doc| {
+            Self::Enable { workflow, on } => pages.patch_under(&workflows(repo).key(), |_, doc| {
                 for entry in doc["workflows"].as_array_mut().into_iter().flatten() {
                     if entry["path"].as_str().is_some_and(|p| p.rsplit('/').next() == Some(workflow)) {
                         entry["state"] = if *on { "active" } else { "disabled_manually" }.into();

@@ -2,7 +2,11 @@
 
 use std::path::PathBuf;
 
-use github::{ApiError, Client, Method, code::Release};
+use github::{
+    ApiError, Client, Method,
+    code::Release,
+    http::{FULL, Fetched},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -18,7 +22,7 @@ pub fn release(repo: &str, tag: &str) -> Want {
 
 /// Who reacted to a release, and how.
 pub fn reactions(repo: &str, release: u64) -> Want {
-    Want::One(format!("/repos/{repo}/releases/{release}/reactions?per_page=100"))
+    Want::rest(format!("/repos/{repo}/releases/{release}/reactions?per_page=100"))
 }
 
 /// Where a release can start a discussion.
@@ -221,13 +225,17 @@ impl ReleaseChange {
                     files.retain(|a| a["id"] != *file);
                 }
             }),
-            Self::React { id, content, login, on } => pages.patch(&reactions(repo, *id), |doc| {
-                let Some(list) = doc.as_array_mut() else { return };
-                list.retain(|r| r["content"] != *content || r["user"]["login"] != *login);
-                if *on {
-                    list.push(json!({ "id": 0, "content": content, "user": { "login": login } }));
-                }
-            }),
+            Self::React { id, content, login, on } => {
+                let first = reactions(repo, *id).key();
+                // The user's own may be on any page of the list. A new one shows on the first.
+                pages.patch_under(&first, |key, doc| {
+                    let Some(list) = doc.as_array_mut() else { return };
+                    list.retain(|r| r["content"] != *content || r["user"]["login"] != *login);
+                    if *on && key == first {
+                        list.push(json!({ "id": 0, "content": content, "user": { "login": login } }));
+                    }
+                })
+            }
             Self::CreateTag { tag, target, .. } => pages.patch(&code::tags(repo), |doc| {
                 if let Some(list) = doc.as_array_mut()
                     && !list.iter().any(|t| t["name"] == *tag)
@@ -282,10 +290,16 @@ impl ReleaseChange {
                 client.write(Method::POST, &format!("{at}/{id}/reactions"), Some(&json!({ "content": content })))?;
             }
             Self::React { id, content, login, on: false } => {
-                let list: Vec<Value> = client.get(&format!("{at}/{id}/reactions?per_page=100"))?;
-                let mine = list.iter().find(|r| r["content"] == *content && r["user"]["login"] == *login);
-                if let Some(reaction) = mine.and_then(|r| r["id"].as_u64()) {
-                    client.write(Method::DELETE, &format!("{at}/{id}/reactions/{reaction}"), None)?;
+                let mut next = Some(format!("{at}/{id}/reactions?per_page=100"));
+                while let Some(path) = next.take() {
+                    let Fetched::New(page) = client.fetch(&path, FULL, None)? else { break };
+                    let list: Vec<Value> = serde_json::from_str(&page.body)?;
+                    let mine = list.iter().find(|r| r["content"] == *content && r["user"]["login"] == *login);
+                    if let Some(reaction) = mine.and_then(|r| r["id"].as_u64()) {
+                        client.write(Method::DELETE, &format!("{at}/{id}/reactions/{reaction}"), None)?;
+                        break;
+                    }
+                    next = page.next;
                 }
             }
             Self::CreateTag { tag, target, message } => {

@@ -507,10 +507,13 @@ impl ReleasesPage {
         let hub_now = hub(cx).read(cx);
         let (account, id) = (self.account, release.id);
         let me = hub_now.account(account).map(|a| a.login.clone()).unwrap_or_default();
-        let all = hub_now.saved::<Vec<Value>>(account, &releases::reactions(&self.repo, id));
-        let Some(all) = all else { return div() };
+        let pages = hub_now.saved_pages::<Vec<Value>>(account, &releases::reactions(&self.repo, id));
+        if pages.is_empty() {
+            return div();
+        }
         let one = |(content, emoji, _): (&'static str, &'static str, _)| {
-            let who = all.iter().filter(|r| r["content"] == content).filter_map(|r| r["user"]["login"].as_str());
+            let all = pages.iter().flat_map(|page| page.iter());
+            let who = all.filter(|r| r["content"] == content).filter_map(|r| r["user"]["login"].as_str());
             let who: Vec<_> = who.map(String::from).collect();
             let mine = who.contains(&me);
             let (repo, login) = (self.repo.clone(), me.clone());

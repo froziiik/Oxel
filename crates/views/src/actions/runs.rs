@@ -7,8 +7,7 @@ use std::{
 
 use github::{
     actions::{
-        Environments, Input as Asked, InputKind, InputValues, Workflow, WorkflowRun, WorkflowRuns, Workflows,
-        dispatch_inputs,
+        Environment, Input as Asked, InputKind, InputValues, Workflow, WorkflowRun, WorkflowRuns, dispatch_inputs,
     },
     editing::Branch,
     models::Repository,
@@ -19,7 +18,7 @@ use store::{Change, OutboxEntry};
 use sync::{
     Action, Priority, Want,
     actions::{self as wants, RUNS_PER_PAGE, RunChange},
-    code, editing,
+    automation, code, editing,
 };
 use ui::{
     ActiveLook, Button, ButtonVariant, ButtonVariants, Disableable, DropdownMenu, Input, InputEvent, InputState,
@@ -252,9 +251,9 @@ impl ActionsPage {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let store = hub(cx).read(cx).store.clone();
         self.repo_info = store.page_as(self.account, &code::repository(&self.repo).key()).ok().flatten();
-        let saved = store.page_as::<Workflows>(self.account, &wants::workflows(&self.repo).key());
+        let saved = automation::saved(&store, self.account, &wants::workflows(&self.repo), "workflows");
         let had = self.current().is_some();
-        self.workflows = saved.ok().flatten().unwrap_or_default().workflows;
+        self.workflows = saved.unwrap_or_default();
         self.workflows.retain(|w| w.state != "deleted");
         if !had && let Some(file) = self.file_want("") {
             self.want(file, 300, cx);
@@ -404,9 +403,9 @@ impl ActionsPage {
             let hub = hub(cx).read(cx);
             (hub.store.clone(), hub.engine.clone())
         };
-        let environments = store.page_as::<Environments>(self.account, &wants::environments(&self.repo).key());
-        let environments: Vec<String> =
-            environments.ok().flatten().unwrap_or_default().environments.into_iter().map(|e| e.name).collect();
+        let environments =
+            automation::saved::<Environment>(&store, self.account, &wants::environments(&self.repo), "environments");
+        let environments: Vec<String> = environments.unwrap_or_default().into_iter().map(|e| e.name).collect();
         let asked = match store.page(self.account, &want.key()).ok().flatten() {
             Some(page) => match serde_saphyr::from_str::<serde_json::Value>(&page.body) {
                 Ok(file) => dispatch_inputs(&file)

@@ -11,7 +11,7 @@ use github::{
 };
 use serde_json::{Value, json};
 use store::{Change, ItemState, OutboxState, Store};
-use sync::{Action, Config, Engine, Health, Priority, SignIn, Want};
+use sync::{Action, Config, Engine, Health, Priority, SignIn, Want, actions::RunChange, releases::ReleaseChange};
 use testkit::FakeGitHub;
 
 struct World {
@@ -302,6 +302,58 @@ fn long_lists_are_put_back_together() {
 
     engine.want(1, Want::rest("/missing"), Priority::Now, 0);
     until("the error", || engine.page_state(1, "/missing").error.is_some());
+}
+
+#[test]
+fn a_reaction_far_down_the_list_is_found_again() {
+    let world = World::signed_in();
+    world.github.set("/notifications", json!([]));
+    let at = "/repos/o/r/releases/5/reactions";
+    let by = |id: u64, login: &str| json!({ "id": id, "content": "rocket", "user": { "login": login } });
+    let first: Vec<Value> = (1..=100).map(|n| by(n, &format!("user{n}"))).collect();
+    let next = format!("<{}{at}?per_page=100&page=2>; rel=\"next\"", world.github.url());
+    world.github.set_with_headers(&format!("{at}?per_page=100"), json!(first), &[("Link", &next)]);
+    world.github.set(&format!("{at}?per_page=100&page=2"), json!([by(101, "ana"), by(102, "ben")]));
+    world.github.on_write("DELETE", &format!("{at}/101"), 204, Value::Null);
+    let store = world.store();
+    let engine = world.engine(&store, |_| {});
+    until("the account", || engine.status(1).synced_at.is_some());
+    let want = sync::releases::reactions("o/r", 5);
+    engine.want(1, want.clone(), Priority::Now, 0);
+    let who = || store.list::<Value>(1, &want.key()).unwrap().unwrap_or_default();
+    until("everybody", || who().len() == 102);
+
+    let change = ReleaseChange::React { id: 5, content: "rocket".into(), login: "ana".into(), on: false };
+    engine.act(1, Action::Release { repo: "o/r".into(), change }).unwrap();
+    assert!(!who().iter().any(|r| r["user"]["login"] == "ana"), "gone at once");
+    until("the outbox", || store.outbox(None).unwrap().is_empty());
+    assert_eq!(world.count("DELETE", &format!("{at}/101")), 1);
+}
+
+#[test]
+fn artifacts_beyond_the_first_hundred_show_and_can_go() {
+    let world = World::signed_in();
+    world.github.set("/notifications", json!([]));
+    let at = "/repos/o/r/actions/runs/7/artifacts?per_page=100";
+    let page = |ids: std::ops::RangeInclusive<u64>| {
+        let list: Vec<Value> = ids.map(|id| json!({ "id": id, "name": format!("file-{id}") })).collect();
+        json!({ "total_count": 101, "artifacts": list })
+    };
+    let next = format!("<{}{at}&page=2>; rel=\"next\"", world.github.url());
+    world.github.set_with_headers(at, page(1..=100), &[("Link", &next)]);
+    world.github.set(&format!("{at}&page=2"), page(101..=101));
+    world.github.on_write("DELETE", "/repos/o/r/actions/artifacts/101", 204, Value::Null);
+    let store = world.store();
+    let engine = world.engine(&store, |_| {});
+    until("the account", || engine.status(1).synced_at.is_some());
+    let want = sync::actions::artifacts("o/r", 7);
+    engine.want(1, want.clone(), Priority::Now, 0);
+    let list = || sync::automation::saved::<Value>(&store, 1, &want, "artifacts").unwrap_or_default();
+    until("all artifacts", || list().len() == 101);
+
+    let change = RunChange::DeleteArtifact { run: 7, artifact: 101 };
+    engine.act(1, Action::Run { repo: "o/r".into(), change }).unwrap();
+    assert!(!list().iter().any(|a| a["id"] == 101), "gone at once");
 }
 
 #[test]

@@ -181,8 +181,8 @@ impl ArtifactPage {
     }
 
     fn artifacts_of(&self, run: u64, cx: &App) -> Option<Vec<Artifact>> {
-        let saved = hub(cx).read(cx).saved::<Artifacts>(self.account, &wants::artifacts(&self.repo, run));
-        saved.map(|a| a.artifacts.clone())
+        let pages = hub(cx).read(cx).saved_pages::<Artifacts>(self.account, &wants::artifacts(&self.repo, run));
+        (!pages.is_empty()).then(|| pages.iter().flat_map(|page| page.artifacts.clone()).collect())
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {

@@ -9,8 +9,8 @@ use std::{
 
 use github::{
     actions::{
-        Annotation, Artifact, Artifacts, ConcurrencyGroup, ConcurrencyGroups, Job, Jobs, PendingDeployment,
-        WorkflowRun, WorkflowRuns,
+        Annotation, Artifact, ConcurrencyGroup, ConcurrencyGroups, Job, Jobs, PendingDeployment, WorkflowRun,
+        WorkflowRuns,
     },
     models::Repository,
     run_graph::{self, Graph},
@@ -22,7 +22,7 @@ use sync::{
     Action, Priority, Want,
     actions::{self as wants, RunChange},
     agents::{self, AgentChange},
-    code,
+    automation, code,
 };
 use ui::{
     ActiveLook, Button, ButtonVariant, ButtonVariants, Disableable, DropdownMenu, Input, InputState, Octicon,
@@ -433,8 +433,8 @@ impl RunPage {
         }
         self.find_job(&store, cx);
         self.read_graph(&store, cx);
-        let artifacts = store.page_as::<Artifacts>(account, &wants::artifacts(&repo, self.id).key()).ok().flatten();
-        self.artifacts = artifacts.unwrap_or_default().artifacts;
+        let artifacts = automation::saved(&store, account, &wants::artifacts(&repo, self.id), "artifacts");
+        self.artifacts = artifacts.unwrap_or_default();
         self.pending = store
             .page_as(account, &wants::pending_deployments(&repo, self.id).key())
             .ok()

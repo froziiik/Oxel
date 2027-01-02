@@ -249,13 +249,6 @@ pub struct Environment {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Environments {
-    #[serde(deserialize_with = "null_default")]
-    pub environments: Vec<Environment>,
-}
-
 /// An environment that waits for someone's approval.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
