@@ -892,8 +892,10 @@ impl MarkdownEditor {
                 all.filter(|c| c.label.to_lowercase().contains(query)).collect()
             }
             Some(Command::Duplicate) => {
-                let found = hub.store.find_items(self.account, query.trim_start_matches('#'), 40).unwrap_or_default();
-                let (here, there): (Vec<_>, Vec<_>) = found.into_iter().partition(|i| i.repo == self.repo);
+                let typed = query.trim_start_matches('#');
+                let here = hub.store.find_items_in(self.account, Some(&self.repo), typed, 9).unwrap_or_default();
+                let there = hub.store.find_items(self.account, typed, 16).unwrap_or_default();
+                let there = there.into_iter().filter(|i| i.repo != self.repo);
                 let own = |i: &store::Item| i.repo == self.repo && Some(i.number) == self.about.number;
                 let items = here.into_iter().chain(there).filter(|i| !own(i)).take(8);
                 items

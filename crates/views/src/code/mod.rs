@@ -298,8 +298,9 @@ pub fn fuzzy_match(query: &str, path: &str) -> Option<i32> {
         return Some(0);
     }
     let lower: Vec<char> = path.to_lowercase().chars().collect();
-    let file_start = path.rfind('/').map_or(0, |i| i + 1);
-    let file_name = &path[file_start..].to_lowercase();
+    let (folder, file_name) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
+    let file_start = folder.to_lowercase().chars().count();
+    let file_name = &file_name.to_lowercase();
 
     let mut qi = 0;
     let mut score = 0i32;
@@ -2329,6 +2330,8 @@ mod tests {
 
     #[test]
     fn fuzzy_file_finding_ranks_best_matches_first() {
+        // Both paths are equally long, so the folder's alphabet makes no difference.
+        assert_eq!(fuzzy_match("main", "文/main"), fuzzy_match("main", "abc/main"));
         let paths = vec![
             "crates/render/src/diff.rs".into(),
             "crates/views/src/code/file.rs".into(),

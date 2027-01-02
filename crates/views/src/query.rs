@@ -145,6 +145,20 @@ mod tests {
     }
 
     #[test]
+    fn labels_match_in_any_alphabet() {
+        let thread = Thread { labels: vec!["Ошибка".into(), "Übersicht".into()], ..thread() };
+        for text in ["label:Ошибка", "label:ошибка", "label:ОШ*", "label:übersicht"] {
+            let query = Query::parse(text);
+            assert!(query.matches(&thread, &Effect::default()), "{text}");
+            assert!(
+                query.to_when().unwrap().label.iter().all(|l| thread.labels.iter().any(|t| glob_match(l, t))),
+                "{text}"
+            );
+        }
+        assert!(!Query::parse("label:Ошибки").matches(&thread, &Effect::default()));
+    }
+
+    #[test]
     fn finds_by_words_and_terms() {
         let found = |text: &str| Query::parse(text).matches(&thread(), &Effect::default());
         for text in [

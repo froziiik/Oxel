@@ -131,20 +131,16 @@ impl MarkdownEditor {
 
         let target_repo = trigger.repo.as_deref().unwrap_or(&self.repo);
         let store = hub(cx).read(cx).store.clone();
-        let limit = if trigger.repo.is_some() { 40 } else { 12 };
-        let local = store.find_items(self.account, &trigger.query, limit).unwrap_or_default();
+        // Asked for by itself, or newer ones of other repositories would leave no room for it.
+        let found = store.find_items_in(self.account, Some(target_repo), &trigger.query, MAX_ITEMS);
+        let mut local = found.unwrap_or_default();
+        if trigger.repo.is_none() {
+            let others = store.find_items(self.account, &trigger.query, 2 * MAX_ITEMS).unwrap_or_default();
+            local.extend(others.into_iter().filter(|i| !i.repo.eq_ignore_ascii_case(target_repo)));
+        }
+        let own = local.iter().take_while(|i| i.repo.eq_ignore_ascii_case(target_repo)).count();
 
-        let ordered: Vec<_> = match &trigger.repo {
-            Some(repo) => local.into_iter().filter(|i| i.repo.eq_ignore_ascii_case(repo)).collect(),
-            None => {
-                let (mut same, other): (Vec<_>, Vec<_>) =
-                    local.into_iter().partition(|i| i.repo.eq_ignore_ascii_case(&self.repo));
-                same.extend(other);
-                same
-            }
-        };
-
-        let mut items: Vec<Candidate> = ordered
+        let mut items: Vec<Candidate> = local
             .into_iter()
             .take(MAX_ITEMS)
             .map(|i| {
@@ -166,8 +162,11 @@ impl MarkdownEditor {
             let key = want.key();
             if let Ok(Some(answer)) = store.page_as::<serde_json::Value>(self.account, &key) {
                 let same_repo = target_repo.eq_ignore_ascii_case(&self.repo);
+                // Where those of other repositories start, which are in the middle.
+                let first = own;
+                let (mut own, mut others) = (own, items.len().saturating_sub(own));
                 for hit in completions::found(&answer) {
-                    if items.len() >= MAX_ITEMS {
+                    if own >= MAX_ITEMS {
                         break;
                     }
                     let insert =
@@ -179,6 +178,12 @@ impl MarkdownEditor {
                         FoundKind::Discussion => Some("Discussion".into()),
                         FoundKind::Issue | FoundKind::Pull => (!same_repo).then(|| target_repo.to_string()),
                     };
+                    // What is from here counts for more than what is from elsewhere.
+                    if items.len() >= MAX_ITEMS && others > 0 {
+                        others -= 1;
+                        items.remove(first + others);
+                    }
+                    own += 1;
                     items.push(Candidate {
                         label: format!("#{} {}", hit.number, hit.title),
                         detail,
@@ -316,6 +321,43 @@ mod tests {
                 assert_eq!(inserts, ["#38 ", "#39 ", "acme/website#7 ", "#42 ", "#90 "]);
                 assert_eq!(comp.items[4].detail.as_deref(), Some("Discussion"));
                 assert_eq!(comp.items[comp.cursor].insert, chosen);
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn other_repositories_leave_room_for_this_one(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let window = files::tests::editor(dir.path(), cx);
+        cx.executor().allow_parking();
+
+        window
+            .update(cx, |editor, window, cx| {
+                let store = hub(cx).read(cx).store.clone();
+                store.save_account(&User { id: 1, login: "mona-dev".into(), ..Default::default() }).unwrap();
+                let newer =
+                    |n| Item { updated_at: "2026-06-01T00:00:00Z".into(), ..item("acme/website", n, "Telemetry docs") };
+                let mut all: Vec<Item> = (100..150).map(newer).collect();
+                all.push(item("acme/rocket", 38, "Telemetry stalls"));
+                store.save_items(1, &all).unwrap();
+                let want = completions::threads("acme/rocket", "tele");
+                editor.set_value("#tele", window, cx);
+                editor.textarea.update(cx, |t, cx| t.set_selected_text_range(5..5, window, cx));
+                editor.update_completion(window, cx);
+                let inserts = |editor: &MarkdownEditor| -> Vec<String> {
+                    editor.completion.as_ref().unwrap().items.iter().map(|i| i.insert.clone()).collect()
+                };
+                assert_eq!(inserts(editor)[0], "#38 ");
+                assert_eq!(inserts(editor).len(), MAX_ITEMS);
+
+                let hit = |n: u64| json!({ "__typename": "Issue", "number": n, "title": "Telemetry", "state": "OPEN" });
+                let answer =
+                    json!({ "issues": { "nodes": [hit(38), hit(41), hit(42)] }, "discussions": { "nodes": [] } });
+                store.save_page(1, &want.key(), &answer.to_string(), None, None).unwrap();
+                editor.on_find_page(1, &want.key(), window, cx);
+                let now = inserts(editor);
+                assert_eq!((now.len(), &*now[0]), (MAX_ITEMS, "#38 "));
+                assert_eq!(now[MAX_ITEMS - 2..], ["#41 ", "#42 "]);
             })
             .unwrap();
     }

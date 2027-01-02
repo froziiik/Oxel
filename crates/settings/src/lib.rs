@@ -359,7 +359,14 @@ impl When {
     }
 }
 pub fn glob_match(pat: &str, text: &str) -> bool {
-    let (p, t, mut pi, mut ti, mut star, mut mt) = (pat.as_bytes(), text.as_bytes(), 0, 0, None, 0);
+    if pat.is_ascii() && text.is_ascii() {
+        return glob_match_bytes(pat.as_bytes(), text.as_bytes());
+    }
+    glob_match_bytes(pat.to_lowercase().as_bytes(), text.to_lowercase().as_bytes())
+}
+
+fn glob_match_bytes(p: &[u8], t: &[u8]) -> bool {
+    let (mut pi, mut ti, mut star, mut mt) = (0, 0, None, 0);
     while ti < t.len() {
         if pi < p.len() && p[pi] == b'*' {
             (star, pi, mt) = (Some(pi), pi + 1, ti);

@@ -400,16 +400,25 @@ impl Store {
 
     /// Items for the command palette: recently opened first, then recently updated.
     pub fn find_items(&self, account: u64, text: &str, limit: usize) -> Result<Vec<Item>> {
+        self.find_items_in(account, None, text, limit)
+    }
+
+    /// The same for one repository, or for all.
+    pub fn find_items_in(&self, account: u64, repo: Option<&str>, text: &str, limit: usize) -> Result<Vec<Item>> {
         let conn = self.reader();
         let mut q = conn.prepare_cached(
             "SELECT repo, number, is_pr, title, state, author, updated_at FROM item
-             WHERE account = ?1 AND title != '' AND NOT EXISTS (
-                 SELECT 1 FROM json_each(?2) WHERE instr(lower(repo || ' #' || number || ' ' || title || ' ' || author), value) = 0)
-             ORDER BY opened_at IS NULL, opened_at DESC, updated_at DESC LIMIT ?3",
+             WHERE account = ?1 AND title != '' AND (?2 IS NULL OR repo = ?2 COLLATE NOCASE)
+             ORDER BY opened_at IS NULL, opened_at DESC, updated_at DESC",
         )?;
-        let words = serde_json::to_string(&text.to_lowercase().split_whitespace().collect::<Vec<_>>())?;
-        let rows = q.query_map(params![account as i64, words, limit as i64], |r| {
-            Ok(Item {
+        let text = text.to_lowercase();
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut rows = q.query(params![account as i64, repo])?;
+        let mut found = Vec::new();
+        while found.len() < limit
+            && let Some(r) = rows.next()?
+        {
+            let item = Item {
                 repo: r.get(0)?,
                 number: r.get::<_, i64>(1)? as u64,
                 is_pr: r.get(2)?,
@@ -418,9 +427,14 @@ impl Store {
                 author: r.get(5)?,
                 updated_at: r.get(6)?,
                 ..Default::default()
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            };
+            // Not in SQL, because SQLite's `lower` knows only the letters from A to Z.
+            let about = format!("{} #{} {} {}", item.repo, item.number, item.title, item.author).to_lowercase();
+            if words.iter().all(|word| about.contains(word)) {
+                found.push(item);
+            }
+        }
+        Ok(found)
     }
 
     pub fn known_people(&self, account: u64) -> Result<Vec<String>> {
@@ -578,6 +592,12 @@ mod tests {
         assert_eq!(store.inbox(None).unwrap()[0].state, ItemState::Merged);
         assert_eq!(store.find_items(1, "FIX #7", 5).unwrap().len(), 1);
         assert_eq!(store.find_items(1, "nothing", 5).unwrap().len(), 0);
+        let other = Item { number: 8, title: "Ошибка: ÄPFEL".into(), ..item(ItemState::Open, "2026-04") };
+        store.save_items(1, &[other]).unwrap();
+        for typed in ["Ошибка", "ошибка", "äpfel #8"] {
+            assert_eq!(store.find_items(1, typed, 5).unwrap().len(), 1, "{typed}");
+        }
+        assert_eq!(store.find_items(1, "", 1).unwrap()[0].number, 8);
         assert_eq!(store.known_repos(1).unwrap().len(), 1);
     }
 }
