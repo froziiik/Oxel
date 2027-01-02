@@ -192,10 +192,10 @@ fn session_sign_ins_are_isolated_replaceable_and_removable() {
 
 #[test]
 fn a_closed_window_counts_as_a_no_for_a_while() {
-    let now = Some(Instant::now());
-    assert!(may_ask(None, false) && may_ask(now, true));
-    assert!(!may_ask(now, false));
-    assert!(now.unwrap().checked_sub(QUIET).is_none_or(|before| may_ask(Some(before), false)));
+    let now = Instant::now();
+    assert!(may_ask(None, false) && may_ask(Some(now), true));
+    assert!(!may_ask(Some(now), false));
+    assert!(now.checked_sub(QUIET).is_none_or(|before| may_ask(Some(before), false)));
 }
 
 #[test]
