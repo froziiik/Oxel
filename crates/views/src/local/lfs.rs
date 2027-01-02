@@ -619,7 +619,7 @@ impl LocalPage {
         } else {
             let mut pat_list = vstack(0.).id("lfs-patterns-list").max_h(px(140.)).overflow_y_scroll();
             for (i, pat) in status.patterns.iter().enumerate() {
-                let pattern = pat.pattern.clone();
+                let rule = pat.clone();
                 pat_list = pat_list.child(
                     hstack(8.)
                         .px(px(16.))
@@ -644,8 +644,8 @@ impl LocalPage {
                                 .label("Untrack")
                                 .disabled(busy || !installed)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let pattern = pattern.clone();
-                                    this.run_mutation(BusyOp::Lfs, false, move |repo| repo.lfs_untrack(&pattern), cx);
+                                    let rule = rule.clone();
+                                    this.run_mutation(BusyOp::Lfs, false, move |repo| repo.lfs_untrack(&rule), cx);
                                 })),
                         ),
                 );

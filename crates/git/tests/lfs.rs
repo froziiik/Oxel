@@ -1,4 +1,4 @@
-use git::{CloneOptions, Repo};
+use git::{CloneOptions, LfsPattern, Repo};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -118,6 +118,40 @@ fn inspects_patterns_pointers_and_cached_objects_across_directories() {
     assert_eq!(status.missing_bytes(), 4096);
     assert_eq!(status.cached_pointer_count(), 1);
     assert_eq!(status.total_bytes(), 6144);
+}
+
+#[test]
+fn untracking_takes_only_the_rule_of_that_file() {
+    let dir = TempDir::new().unwrap();
+    let work = dir.path().join("rules");
+    init_repo(&work);
+    let rule = "filter=lfs diff=lfs merge=lfs -text";
+    let root = format!("# Kept\r\n*.bin {rule}\r\n*.txt text=auto\r\na[[:space:]]\\[1\\].dat {rule}");
+    fs::write(work.join(".gitattributes"), &root).unwrap();
+    fs::create_dir(work.join("sub")).unwrap();
+    fs::write(work.join("sub/.gitattributes"), format!("*.bin {rule}\n*.psd {rule}\n")).unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "rules"]);
+
+    let repo = Repo::open(&work).unwrap();
+    let patterns = repo.lfs_status().unwrap().patterns;
+    let find = |pattern: &str, source: &str| {
+        patterns.iter().find(|p| p.pattern == pattern && p.source == source).unwrap_or_else(|| panic!("{patterns:?}"))
+    };
+    let nested = find("*.bin", "sub/.gitattributes");
+    repo.lfs_untrack(nested).unwrap();
+    assert_eq!(fs::read_to_string(work.join("sub/.gitattributes")).unwrap(), format!("*.psd {rule}\n"));
+    assert_eq!(fs::read_to_string(work.join(".gitattributes")).unwrap(), root);
+    assert!(repo.lfs_untrack(nested).is_err(), "it is gone already");
+
+    repo.lfs_untrack(find(r"a \[1\].dat", ".gitattributes")).unwrap();
+    repo.lfs_untrack(find("*.bin", ".gitattributes")).unwrap();
+    assert_eq!(fs::read_to_string(work.join(".gitattributes")).unwrap(), "# Kept\r\n*.txt text=auto\r\n");
+
+    for source in ["../.gitattributes", "sub/other", "/etc/.gitattributes"] {
+        let rule = LfsPattern { pattern: "*.bin".into(), source: source.into(), lockable: false };
+        assert!(repo.lfs_untrack(&rule).is_err(), "{source}");
+    }
 }
 
 #[cfg(unix)]

@@ -214,14 +214,29 @@ impl Repo {
         self.run_lfs_simple(env, args, "lfs track").map(drop)
     }
 
-    /// Removes `pattern` from Git LFS tracking in `.gitattributes`.
-    pub fn lfs_untrack(&self, pattern: &str) -> Result<()> {
-        self.lfs_untrack_with(&LfsEnv::System, pattern)
-    }
-
-    fn lfs_untrack_with(&self, env: &LfsEnv, pattern: &str) -> Result<()> {
-        validate_lfs_pattern(pattern)?;
-        self.run_lfs_simple(env, ["lfs", "untrack", "--", pattern], "lfs untrack").map(drop)
+    /// Removes a rule from the `.gitattributes` file that it is in. `git lfs untrack` only knows the one in the current
+    /// folder, and doesn't find rules with an escaped character there.
+    pub fn lfs_untrack(&self, rule: &LfsPattern) -> Result<()> {
+        let inside = Path::new(&rule.source);
+        let plain = inside.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !plain || inside.file_name() != Some(OsStr::new(".gitattributes")) {
+            return Err(GitError::InvalidInput(format!("{} has no Git LFS rules", rule.source)));
+        }
+        let file = self.path().join(inside);
+        if !fs::symlink_metadata(&file)?.is_file() {
+            return Err(GitError::InvalidInput(format!("{} isn't a regular file", rule.source)));
+        }
+        let before = fs::read(&file)?;
+        let is_rule = |line: &[u8]| {
+            let found = parse_gitattributes(&String::from_utf8_lossy(line), &rule.source);
+            found.iter().any(|found| found.pattern == rule.pattern)
+        };
+        let after: Vec<u8> =
+            before.split_inclusive(|b| *b == b'\n').filter(|line| !is_rule(line)).flatten().copied().collect();
+        if after.len() == before.len() {
+            return Err(GitError::NotFound(format!("the rule {} in {}", rule.pattern, rule.source)));
+        }
+        Ok(fs::write(&file, after)?)
     }
 
     /// Downloads and checks out LFS objects from `remote` (or the default remote).
@@ -1120,11 +1135,6 @@ case "$cmd" in
     done
     printf '%s filter=lfs diff=lfs merge=lfs -text%s\n' "$1" "$lockable" >> .gitattributes
     ;;
-  untrack)
-    [ "$1" = "--" ] && shift
-    grep -v -F "$1 " .gitattributes > .gitattributes.tmp || true
-    mv .gitattributes.tmp .gitattributes
-    ;;
   ls-files)
     echo "{oid} - model.bin"
     ;;
@@ -1185,7 +1195,7 @@ esac
         assert_eq!(status.files[0].size, 4096);
         assert!(!status.files[0].downloaded);
 
-        repo.lfs_untrack_with(&env, "*.psd").unwrap();
+        repo.lfs_untrack(status.patterns.iter().find(|p| p.pattern == "*.psd").unwrap()).unwrap();
         assert_eq!(repo.lfs_status_with(&env).unwrap().patterns.len(), 1);
 
         let mut seen_progress = Vec::new();
