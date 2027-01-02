@@ -394,22 +394,24 @@ impl Repo {
         there.extend(known(&["ls-tree", "-r", "-z", "--name-only", index])?);
         let env = attributes_of(Some(base));
         let paths = applied.paths.iter().map(String::as_str);
+        // There can be more names than a command line takes, so git lists all files. One of the patch may be a folder now.
+        let names: HashSet<&str> = paths.clone().collect();
+        let in_patch =
+            |file: &str| names.contains(file) || file.match_indices('/').any(|(at, _)| names.contains(&file[..at]));
+        let changed = |args: &[&str]| -> Result<HashSet<String>> {
+            let out = self.git_read([args, &["--name-only", "-z", "--no-renames"]].concat())?.stdout_string();
+            Ok(out.split('\0').filter(|p| !p.is_empty() && in_patch(p)).map(str::to_owned).collect())
+        };
         let now = self.files_now(&env)?;
-        let args = ["--literal-pathspecs", "diff", "--quiet", "--no-ext-diff", after, &now, "--"];
-        let same = self.git_read_raw(args.into_iter().chain(paths.clone()))?.status.success();
+        let same = changed(&["diff-tree", "-r", after, &now])?.is_empty();
         if !same || !self.untracked_among(paths.clone())?.is_empty() {
             return Err(GitError::UndoBlocked("The files were changed again since. Nothing was taken back.".into()));
         }
         // Something else may be staged than what is on disk, and the snapshot has only the files.
-        let changed = |tree: &str| -> Result<HashSet<String>> {
-            let args =
-                ["--literal-pathspecs", "diff-index", "--cached", "--name-only", "-z", "--no-renames", tree, "--"];
-            let out = self.git_read(args.into_iter().chain(paths.clone()))?.stdout_string();
-            Ok(out.split('\0').filter(|p| !p.is_empty()).map(str::to_owned).collect())
-        };
+        let staged = |tree: &str| changed(&["diff-index", "--cached", tree]);
         let open: HashSet<String> = self.conflicts()?.into_iter().map(|c| c.path).collect();
-        let before = changed(index)?;
-        if let Some(file) = changed(after)?.iter().find(|file| before.contains(*file) && !open.contains(*file)) {
+        let before = staged(index)?;
+        if let Some(file) = staged(after)?.iter().find(|file| before.contains(*file) && !open.contains(*file)) {
             return Err(GitError::UndoBlocked(format!(
                 "Something else is staged for {file} since. Unstage it first. Nothing was taken back."
             )));
@@ -420,9 +422,11 @@ impl Repo {
         }
         let source = format!("--source={index}");
         let mut args = SAFELY.to_vec();
-        args.extend(["--literal-pathspecs", "restore", &source, "--staged", "--worktree", "--"]);
-        args.extend(restore_paths);
-        whatever_the_hook_says(|first| self.git_write_env([first, &args].concat(), &env, None).map(drop))
+        args.extend(["--literal-pathspecs", "restore", &source, "--staged", "--worktree"]);
+        args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        let listed = restore_paths.join("\0");
+        let listed = Some(listed.as_bytes());
+        whatever_the_hook_says(|first| self.git_write_env([first, &args].concat(), &env, listed).map(drop))
     }
 
     /// What has to be so before git touches anything.

@@ -121,6 +121,34 @@ fn thousands_of_files_go_in_and_out_at_once() {
 }
 
 #[test]
+fn a_patch_with_thousands_of_files_can_be_taken_back() {
+    let (dir, repo) = empty();
+    let at = dir.path();
+    fs::write(at.join("a.txt"), "a\n").unwrap();
+    git(at, &["add", "."]);
+    commit(at);
+    let folder = "a-folder-with-a-rather-long-name/and-another-one-with-a-long-name-below-it";
+    // With attributes of its own the patch goes through the index.
+    let text: String = (0..9000)
+        .map(|i| {
+            let name = match i {
+                0 => ".gitattributes".into(),
+                _ => format!("{folder}/generated-file-with-a-name-{i}.snapshot.txt"),
+            };
+            format!(
+                "diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n@@ -0,0 +1 @@\n+x\n"
+            )
+        })
+        .collect();
+    let patch = repo.read_patch(text.as_bytes()).unwrap();
+    let applied = repo.apply_as_changes(&patch).unwrap();
+    assert!(at.join(folder).is_dir());
+    repo.take_back_changes(&applied).unwrap();
+    assert!(!at.join(folder).exists());
+    assert_eq!(git(at, &["status", "--porcelain"]), "");
+}
+
+#[test]
 fn signatures_shown_in_the_log_stay_out_of_messages_and_people() {
     let (dir, repo) = empty();
     let at = dir.path();
