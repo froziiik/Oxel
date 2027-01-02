@@ -1145,7 +1145,7 @@ impl RunPage {
                 d.reviewers.iter().filter_map(|r| r.reviewer.login.clone().or(r.reviewer.name.clone())).collect();
             let mut why = if names.is_empty() { String::new() } else { format!("Reviewers: {}", names.join(", ")) };
             if d.wait_timer > 0 {
-                why = format!("{why} Waits {} minutes.", d.wait_timer);
+                why = format!("{why} Waits {} minute{}.", d.wait_timer, if d.wait_timer == 1 { "" } else { "s" });
             }
             hstack(8.)
                 .child(octicon(Octicon::Rocket, p.fg_attention))

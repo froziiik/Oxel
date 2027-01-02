@@ -362,7 +362,8 @@ impl ThreadPage {
                     rows = rows.child(row);
                 }
                 Slot::Folded(hidden) => {
-                    let label = format!("Show {hidden} more pull requests");
+                    let s = if hidden == 1 { "" } else { "s" };
+                    let label = format!("Show {hidden} more pull request{s}");
                     let fold = hstack(8.)
                         .id(("stack-fold", hidden))
                         .role(Role::Button)

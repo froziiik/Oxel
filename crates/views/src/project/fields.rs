@@ -635,7 +635,7 @@ impl ProjectFieldsPage {
                 hstack(8.)
                     .w_full()
                     .child(div().flex_1().h(px(1.)).bg(color(p.border_muted)))
-                    .child(small_note(format!("Break of {days} days"), cx))
+                    .child(small_note(format!("Break of {days} day{}", if days == 1 { "" } else { "s" }), cx))
                     .child(icon_button(("break-close", i), Octicon::X, "Remove break", p).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.change_iterations(|list| iterations::shift_from(list, i, -days), window, cx);

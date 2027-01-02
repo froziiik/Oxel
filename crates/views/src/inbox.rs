@@ -926,7 +926,7 @@ impl InboxView {
             let label = if self.repo.is_some() || self.filter != Filter::All || total != self.counts[0] {
                 format!("{total} of {} notifications", self.counts[0].max(total))
             } else {
-                format!("{total} notifications")
+                if total == 1 { "1 notification".into() } else { format!("{total} notifications") }
             };
             return bar
                 .child(div().flex_1().min_w_0().truncate().text_color(color(p.fg_muted)).child(label))

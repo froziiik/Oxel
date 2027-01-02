@@ -958,10 +958,10 @@ fn run_capped(
         }
     };
 
+    // What the stopped program started can keep its output open for long, so don't wait for that.
+    let status = status?;
     let stdout_bytes = out_handle.join().unwrap_or_default();
     let stderr_bytes = err_handle.join().unwrap_or_default();
-
-    let status = status?;
     Ok(CmdOutput {
         success: status.success(),
         stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
@@ -990,6 +990,16 @@ mod tests {
             Some("2.67.0".into())
         );
         assert_eq!(parse_gh_version("git version 2.49.0"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_counts_for_what_the_program_started_too() {
+        let start = Instant::now();
+        let args = ["-c", "sleep 4; true"];
+        let out = run_capped(Path::new("/bin/sh"), &args, None, Duration::from_millis(200), PROBE_CAP_BYTES);
+        assert!(out.is_err_and(|e| e.starts_with("timed out")));
+        assert!(start.elapsed() < Duration::from_secs(3), "waited for {:?}", start.elapsed());
     }
 
     #[test]

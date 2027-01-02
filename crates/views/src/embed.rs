@@ -492,12 +492,16 @@ impl Large {
                             cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(format, bytes)));
                         }
                     }),
-                    button("save", "Save as…").on_click(move |_, _, cx| {
+                    button("save", "Save as…").on_click(move |_, window, cx| {
                         let downloads = sync::downloads();
                         let (chosen, saved) = (cx.prompt_for_new_path(&downloads, Some(&name)), saved.clone());
-                        cx.spawn(async move |_| {
-                            if let Ok(Ok(Some(to))) = chosen.await {
-                                let _ = std::fs::copy(&saved, to);
+                        let window = window.window_handle();
+                        cx.spawn(async move |cx| {
+                            let Ok(Ok(Some(to))) = chosen.await else { return };
+                            let copied = cx.background_executor().spawn(async move { std::fs::copy(&saved, to) }).await;
+                            if let Err(e) = copied {
+                                let note = ui::Notification::error(format!("The picture wasn't saved: {e}."));
+                                let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
                             }
                         })
                         .detach();

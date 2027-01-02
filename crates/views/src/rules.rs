@@ -74,6 +74,7 @@ pub fn action(then: &Then) -> String {
         Then::Alert => "Alert me".into(),
         Then::Mute => "Mute".into(),
         Then::Group(name) => format!(r#"Put in the group "{name}""#),
+        Then::Snooze { hours: 1 } => "Snooze for an hour".into(),
         Then::Snooze { hours: 24 } => "Snooze for a day".into(),
         Then::Snooze { hours } => format!("Snooze for {hours} hours"),
     }
