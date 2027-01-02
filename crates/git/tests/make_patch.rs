@@ -46,6 +46,8 @@ impl World {
             ("user.email", "mona@example.com"),
             ("commit.gpgsign", "false"),
             ("core.autocrlf", "false"),
+            // While git 2.54 packs files in the background, a commit sometimes "could not parse HEAD".
+            ("maintenance.auto", "false"),
         ] {
             git(&work, &["config", key, value]);
         }
